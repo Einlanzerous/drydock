@@ -11,6 +11,7 @@ import type { PtySession, SpawnOptions } from "./session.js";
 import { expandHome, resolveRepoCwd } from "./repos.js";
 import { sanitizeSpawnEnv } from "./spawn-env.js";
 import { occupiedDirs, sessionsDir } from "./sessions-dir.js";
+import { hookModel } from "./tool-history.js";
 import {
   describeManagedWorktree,
   ensureWorktree,
@@ -301,6 +302,9 @@ const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)
  */
 function noteFromHook(session: PtySession | undefined, body: unknown): void {
   if (!session) return;
+  // Claude Code names its model on PreToolUse and Stop; its SessionStart may
+  // not (DRY-110). Whichever arrives keeps it current across a `/model`.
+  session.noteModel(hookModel(body));
   const agentId = (body as { session_id?: unknown } | null | undefined)?.session_id;
   if (typeof agentId === "string" && agentId) {
     history.noteAgentSessionId(session, agentId);
@@ -810,7 +814,14 @@ const server = http.createServer(async (req, res) => {
       // handler is one line and cannot half-happen: an unsubscribe left out of
       // a hand-composed teardown leaks a listener holding a dead response, and
       // the leak is invisible until something writes to it.
-      const subscriptions = [unsubscribeGates, unsubscribeExits];
+      // Tool history (DRY-110). `visibleTo`, like exits: a row is a summary a
+      // spectator can also GET, with none of the input a gate carries.
+      const unsubscribeTools = manager.onToolCall((session, call) => {
+        if (!session.visibleTo(viewer)) return;
+        write({ type: "tool-call", sessionId: session.id, call });
+      });
+
+      const subscriptions = [unsubscribeGates, unsubscribeExits, unsubscribeTools];
       const unsubscribe = (): void => {
         for (const drop of subscriptions) drop();
       };
@@ -1457,6 +1468,18 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // --- Recent tool calls (DRY-110) ---
+    //
+    // Its own route so that a narrower credential (DRY-106) can be allowed this
+    // and nothing beside it. "see", as `/transcript`: the rows are summaries,
+    // and tool input is not in them.
+    const toolsMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/tools$/);
+    if (toolsMatch && req.method === "GET") {
+      const session = sessionFor(toolsMatch[1], me().id, "see", res);
+      if (!session) return;
+      return send(res, 200, session.toolHistory());
+    }
+
     // --- The run's own output (DRY-63) ---
     //
     // Stdout is the one stream nothing but Drydock captures, and that is the
@@ -1712,6 +1735,7 @@ const server = http.createServer(async (req, res) => {
       session.noteActivity(tool, body.tool_input ?? {});
       noteFromHook(session, body);
       if (HANDS_OFF_MODES.has(mode)) {
+        session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode");
         return send(res, 200, {
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
@@ -1721,6 +1745,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
       if (mode === "acceptEdits" && EDIT_TOOLS.has(tool)) {
+        session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode");
         return send(res, 200, {
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
@@ -1729,7 +1754,11 @@ const server = http.createServer(async (req, res) => {
           },
         });
       }
-      const outcome = await session.requestPermission(tool, body.tool_input ?? {});
+      const outcome = await session.requestPermission(
+        tool,
+        body.tool_input ?? {},
+        body.tool_use_id,
+      );
       if (outcome.decision === "timeout") {
         return send(res, 200, {}); // defer to the CLI's own prompt
       }
@@ -1762,6 +1791,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req).catch(() => ({}));
       if (session && hookAuthorized(session, req) && typeof body?.tool_name === "string") {
         session.noteActivity(body.tool_name, body.tool_input ?? {});
+        session.noteToolCall(body.tool_name, body.tool_input, body.tool_use_id, "ungated");
         noteFromHook(session, body);
       }
       // Still 200 on a rejected key, unlike the gate above. This hook feeds a

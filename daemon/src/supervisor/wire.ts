@@ -113,6 +113,12 @@ export const SUFFIX = {
   exit: ".exit.json",
   scrollback: ".scrollback",
   log: ".log",
+  /**
+   * The tool-call list and model (DRY-110). JSON inside, but deliberately not
+   * `.json`: every daemon, including ones older than this, reads each `*.json`
+   * here as a session.
+   */
+  tools: ".tools",
 } as const;
 
 /** The supervisor's opening statement. Everything the daemon can't re-derive. */

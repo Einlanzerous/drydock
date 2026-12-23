@@ -174,7 +174,9 @@ const common = {
           // its handoff document. Still fire-and-forget: it never blocks the
           // agent from stopping, and gives up quietly if the daemon stays away.
           timeout: 45,
-          command: `${withRetry('curl -s -m 8 -X POST "$DRYDOCK_DAEMON_URL/hook/stop" -H "X-Drydock-Session: $DRYDOCK_SESSION_ID" -H "X-Drydock-Key: $DRYDOCK_SESSION_KEY"', { quiet: true })}; true`,
+          // The payload is sent since DRY-110: it names the model, and a
+          // supervised session that never gates has no other hook that does.
+          command: `${withRetry('curl -s -m 8 -X POST "$DRYDOCK_DAEMON_URL/hook/stop" -H "Content-Type: application/json" -H "X-Drydock-Session: $DRYDOCK_SESSION_ID" -H "X-Drydock-Key: $DRYDOCK_SESSION_KEY" --data-binary @-', { body: true, quiet: true })}; true`,
         },
       ],
     },
