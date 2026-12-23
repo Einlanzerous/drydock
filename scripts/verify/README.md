@@ -2828,6 +2828,8 @@ never commit during the sweep.
 | `record` ignores `tool_use_id` | 6 |
 | a Bash target is the command line | 5 |
 | the shape masks are not applied | 2 |
+| a WebSearch query is shown | 2 |
+| a Glob pattern is shown | 2 |
 | `restore` leaves `waiting` rows alone | 3 |
 | `adopt` does not restore | 6 |
 | the route skips `sessionFor` for a known id | 1 |
