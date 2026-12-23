@@ -123,12 +123,9 @@ export function toolTarget(tool: string, input: unknown): string | undefined {
       const command = arg("command");
       return command ? commandTarget(command) : undefined;
     }
-    case "Glob": {
-      const pattern = arg("pattern");
-      return pattern ? safeText(pattern) : undefined;
-    }
-    // Grep shows nothing: its pattern is the whole of its input, and searching
-    // for a leaked credential by value is an ordinary thing to do.
+    // Grep, Glob and WebSearch show nothing: the pattern or query is as good as
+    // the whole input, free text no shape mask can vouch for, and searching for
+    // a leaked credential by value is an ordinary thing to do.
     case "WebFetch": {
       // The host alone. A webhook's secret is its path.
       try {
@@ -136,10 +133,6 @@ export function toolTarget(tool: string, input: unknown): string | undefined {
       } catch {
         return undefined;
       }
-    }
-    case "WebSearch": {
-      const query = arg("query");
-      return query ? safeText(query) : undefined;
     }
     case "Task":
     case "Agent": {

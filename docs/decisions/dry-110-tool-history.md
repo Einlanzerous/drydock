@@ -12,8 +12,8 @@ token's access to this route is DRY-106.
   be allowed exactly this.
 - **Rows are built by naming what may be shown**, not by masking a command. A
   Bash row is the program, a subcommand for tools that have one, and short or
-  valueless flags. WebFetch is the host. Grep has no target. An unknown tool has
-  none. The shape masks in `tool-history.ts` are the second line, not the first.
+  valueless flags. WebFetch is the host. Grep, Glob and WebSearch have no target:
+  the pattern or query is the whole input. An unknown tool has none. The shape masks in `tool-history.ts` are the second line, not the first.
 - **`approved` only ever means this daemon said allow**, and `decidedBy` says who
   (`user`, `mode`, `always-allow`; `timeout` only denies). A supervised gate that
   times out is `unanswered`: the CLI asks in its own TUI and the daemon never
@@ -36,8 +36,8 @@ token's access to this route is DRY-106.
   `SessionStart` carried `model` and a `-p` one did not, and the field is
   documented as optional. `PreToolUse` and `Stop` carry it either way.
 - **`approved` is not "ran"**: the CLI's own deny rules can still refuse it.
-- **Free text can still carry a secret with no recognisable shape**: a WebSearch
-  query, a subagent description, a file or Glob name.
+- **Some free text can still carry a secret with no recognisable shape**: a
+  subagent description, a file name.
 
 ## Traps
 
