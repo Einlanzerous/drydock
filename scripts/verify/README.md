@@ -2791,3 +2791,54 @@ the one run that proves the harness discriminates (review).
 **`DAEMON` must point at whatever `proxy-http.mts` forwards to.** Getting that
 wrong makes the harness assert against a different daemon than the browser is
 driving, which looks exactly like a product failure and isn't one.
+
+## A session's tool calls and model (DRY-110)
+
+`GET /api/sessions/:id/tools`, the `tool-call` event and `SessionInfo.model`.
+It starts and kills its own daemons (two claims are about a restart) and POSTs
+the hook bodies itself, so no real CLI runs.
+
+```sh
+docker run -d --rm --name dry110-pg -e POSTGRES_PASSWORD=dry110 \
+  -p 127.0.0.1:55420:5432 postgres:17-alpine
+mkdir /tmp/d110-base && git archive 43832de daemon | tar -x -C /tmp/d110-base
+ln -s "$PWD/node_modules" /tmp/d110-base/node_modules
+ln -s "$PWD/daemon/node_modules" /tmp/d110-base/daemon/node_modules
+(cd daemon && BASE_ROOT=/tmp/d110-base \
+  DRY110_DATABASE_URL=postgres://postgres:dry110@127.0.0.1:55420/postgres \
+  node --import tsx ../scripts/verify/tool-history.mts)
+docker stop dry110-pg
+```
+
+Without `DRY110_DATABASE_URL` section 9 (another account gets 404) SKIPS;
+without `BASE_ROOT` so does section 10 (an older daemon does not read the
+sidecar as a session). A skip does not touch the exit code: **60 passed, 0
+skipped** is the full run.
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT=/tmp/d110-base` against the unpatched daemon: **10 passed, 50
+failed**. The ten are the negatives (nothing is listed, so nothing leaks).
+
+One mutation at a time in `daemon/src/`, restored with `cp`. Commit first, and
+never commit during the sweep.
+
+| mutation | fails |
+|---|---|
+| `record` ignores `tool_use_id` | 6 |
+| a Bash target is the command line | 5 |
+| the shape masks are not applied | 2 |
+| `restore` leaves `waiting` rows alone | 3 |
+| `adopt` does not restore | 6 |
+| the route skips `sessionFor` for a known id | 1 |
+| the events are not filtered by `visibleTo` | 1 |
+| the sidecar is named `.tools.json` | 4 |
+| `forget` keeps the sidecar | 2 |
+| a subagent's model is accepted | 2 |
+| a supervised timeout is recorded `approved` | 1 |
+| a failed sidecar write throws | 1 |
+| the list is served oldest first | 7 |
+
+The route mutation has to keep answering for an unknown id
+(`manager.get(id) ?? sessionFor(…)`): a bare `manager.get` hangs the request and
+stops the run early, which looks caught and measures nothing.
