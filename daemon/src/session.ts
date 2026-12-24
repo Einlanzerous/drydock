@@ -1507,6 +1507,7 @@ export class PtySession {
     tool: string,
     input: unknown,
     toolUseId?: unknown,
+    raised?: (requestId: string) => void,
   ): Promise<PermissionOutcome> {
     // A tool gate means the agent is mid-turn, not idle — the permission overlay
     // is its own attention signal, so drop any stale "your turn" flag.
@@ -1547,12 +1548,47 @@ export class PtySession {
       }, this.permissionTimeoutMs());
 
       this.pending.set(requestId, { tool, input, requestedAt, resolve, timer, callId });
+      raised?.(requestId);
       const gate: PendingGate = { requestId, tool, input, requestedAt };
       this.announceGate(
         { type: "permission-request", ...gate },
         { type: "gate-open", sessionId: this.id, gate },
       );
     });
+  }
+
+  /**
+   * Close a gate that was settled somewhere the daemon can't see (DRY-113).
+   * Nothing is decided here: the row says unanswered and no run is failed.
+   */
+  abandonGate(requestId: string): void {
+    const gate = this.pending.get(requestId);
+    if (!gate) return;
+    clearTimeout(gate.timer);
+    this.pending.delete(requestId);
+    this.settleTool(gate.callId, "unanswered");
+    this.announceGate(
+      { type: "permission-resolved", requestId, decision: "timeout" },
+      { type: "gate-resolved", sessionId: this.id, requestId, decision: "timeout" },
+    );
+    gate.resolve({ decision: "timeout" });
+  }
+
+  /**
+   * A call ran or failed, so any gate still open for it was answered in the
+   * terminal (DRY-113). A listed `tool_use_id` names its row exactly, which
+   * keeps one of two identical calls from closing the other's gate. A supervised
+   * session reports no call ahead of its gate, so there the input has to do.
+   */
+  callFinished(tool: string, input: unknown, toolUseId: unknown): void {
+    const listed = typeof toolUseId === "string" && this.tools.has(toolUseId);
+    const asked = JSON.stringify(input);
+    for (const [requestId, gate] of this.pending) {
+      const same = listed
+        ? gate.callId === toolUseId
+        : gate.tool === tool && JSON.stringify(gate.input) === asked;
+      if (same) return this.abandonGate(requestId);
+    }
   }
 
   /** Supervised gates stay under the CLI's hook timeout; autonomous ones don't. */

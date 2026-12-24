@@ -31,7 +31,9 @@ token's access to this route is DRY-106.
 
 - **A supervised session lists gated calls only** (`coverage: "gated"`). Its
   reads never reach the daemon, on purpose: a `curl` per Read (hooks.ts).
-  `reported` (autonomous) adds the report hook's tools. MCP tools are in neither.
+  `reported` (autonomous) adds the report hook's tools. MCP tools are listed
+  like the rest since DRY-113: one that prompts in both, an allowed one only
+  under `reported`.
 - **Its model can be absent at first.** On Claude Code 2.1.357 an interactive
   `SessionStart` carried `model` and a `-p` one did not, and the field is
   documented as optional. `PreToolUse` and `Stop` carry it either way.

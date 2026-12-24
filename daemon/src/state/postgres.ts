@@ -59,12 +59,36 @@ const MIGRATION_TIMEOUT_MS = 600_000;
  */
 const RETRY_COOLDOWN_MS = [10_000, 20_000, 30_000];
 
+/**
+ * SQLSTATE classes that mean the database is fine and said no to THIS statement
+ * (DRY-116): 22 data exception, 23 constraint violation, 40 deadlock or
+ * serialization rollback, 54 a value past a server limit.
+ *
+ * Counting one of these as an outage let a single taken account name, or a NUL
+ * byte in an unauthenticated login's name, refuse every store call and every
+ * login for up to 30 seconds.
+ *
+ * Deliberately a list of what does NOT cool, so anything unrecognised is treated
+ * as an outage. That covers errors with no SQLSTATE at all (refused and timed
+ * out connections, pg's own timeouts) and 08, 28, 3D, 42 (a missing table, a
+ * revoked grant), 53, 57 (shutdown, statement timeout), 58 and XX. A wrong
+ * cooldown refuses calls for half a minute at most; a missed outage is every
+ * request paying the full timeout, the DRY-58 bug.
+ */
+const STATEMENT_ERROR_CLASSES = new Set(["22", "23", "40", "54"]);
+
+function isStatementError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  // Five characters is what tells a SQLSTATE from a Node errno like ECONNRESET.
+  return typeof code === "string" && code.length === 5 && STATEMENT_ERROR_CLASSES.has(code.slice(0, 2));
+}
+
 export class PostgresStore implements StateStore {
   readonly kind = "postgres" as const;
   private readonly pool: pg.Pool;
   private ready: Promise<void> | null = null;
   /**
-   * When we last saw a failure, 0 while we believe the store is healthy.
+   * When we last saw an outage, 0 while we believe the store is healthy.
    *
    * This tracks EVERY operation, not just migration, and that distinction is
    * the whole point. Keying the cooldown off "have we migrated yet" made it
@@ -77,7 +101,7 @@ export class PostgresStore implements StateStore {
    * why `docker stop` looks fine and a network partition does not.
    */
   private downSince = 0;
-  /** Consecutive failures, indexing RETRY_COOLDOWN_MS. Reset by any success. */
+  /** Consecutive outages, indexing RETRY_COOLDOWN_MS. Reset by any answer from the database. */
   private failures = 0;
   /** Why we last failed, so `health()` can answer without dialling. */
   private lastError = "";
@@ -178,7 +202,7 @@ export class PostgresStore implements StateStore {
    */
   private cooldownRemaining(): number {
     if (!this.downSince) return 0;
-    // The lower clamp isn't reachable today (guard writes both fields together)
+    // The lower clamp isn't reachable today (both fields are written together)
     // but it's free, and the failure mode if it ever is would be silent: index
     // -1 gives undefined, the arithmetic gives NaN, `NaN > 0` is false, and the
     // cooldown quietly stops existing — a partition back to one 5s dial per
@@ -207,18 +231,37 @@ export class PostgresStore implements StateStore {
         `postgres unavailable, retrying shortly${this.lastError ? `: ${this.lastError}` : ""}`,
       );
     }
+    // Two steps because they fail differently. Anything that stops a migration
+    // leaves the database unusable, whatever its SQLSTATE: a new unique index
+    // over duplicate rows is a 23505 that no later request can get past.
     try {
       await this.ensureReady();
-      const result = await fn();
-      this.downSince = 0;
-      this.failures = 0;
-      return result;
     } catch (err) {
-      this.downSince = Date.now();
-      this.failures += 1;
-      this.lastError = (err as Error).message;
+      this.markDown(err);
       throw err;
     }
+    try {
+      const result = await fn();
+      this.markUp();
+      return result;
+    } catch (err) {
+      // A rejected statement is an answer, so it ends an outage like a success
+      // does. It still reaches the caller, code and all.
+      if (isStatementError(err)) this.markUp();
+      else this.markDown(err);
+      throw err;
+    }
+  }
+
+  private markUp(): void {
+    this.downSince = 0;
+    this.failures = 0;
+  }
+
+  private markDown(err: unknown): void {
+    this.downSince = Date.now();
+    this.failures += 1;
+    this.lastError = (err as Error).message;
   }
 
   private async migrate(): Promise<void> {

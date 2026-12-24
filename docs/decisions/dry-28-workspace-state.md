@@ -39,7 +39,8 @@ Non-negotiable properties, all of them regressions waiting to happen:
    database for 5s, with the shell's restore blocking on one before it could
    draw. Test with a proxy that accepts and then goes silent, and assert on
    *timings*, not just status codes. The cooldown must be driven by the last
-   failure of ANY operation.
+   failure of ANY operation, not just migration. The exception is a statement
+   the database rejected, which is an answer rather than an outage (DRY-116).
 
    Two more bugs of that exact shape surfaced in DRY-58, both invisible to
    `docker stop`. **The proxy must also freeze connections it has already

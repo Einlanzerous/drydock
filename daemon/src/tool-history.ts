@@ -6,7 +6,7 @@
 // tool's input. A gate's input stays owner-only on the events stream; this is a
 // summary, built by naming the little that may be shown rather than by trying to
 // recognise everything that must not be.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ToolCall, ToolCallDecider, ToolCallState } from "./protocol.js";
 
 /** How many calls a session keeps. The oldest settled one goes first. */
@@ -173,6 +173,12 @@ export class ToolHistory {
    * second POST finds the first entry.
    */
   private readonly orphaned = new Set<string>();
+  /**
+   * A digest of each `ungated` call's input. An MCP call that goes on to prompt
+   * is reported first and gated second, and the gate's payload has no
+   * `tool_use_id` (DRY-113). In memory only, and never the input itself.
+   */
+  private readonly prints = new WeakMap<ToolCall, string>();
 
   /**
    * Take back what a previous daemon wrote down.
@@ -189,6 +195,10 @@ export class ToolHistory {
       call.state = "unanswered";
       this.orphaned.add(call.id);
     }
+  }
+
+  has(id: string): boolean {
+    return this.calls.some((c) => c.id === id);
   }
 
   /** Oldest first, for disk. */
@@ -214,9 +224,15 @@ export class ToolHistory {
     const name = plainName(tool) ?? "unknown";
     const target = toolTarget(name, input);
     const known = plainName(toolUseId);
+    const print = createHash("sha256").update(JSON.stringify(input) ?? "").digest("hex");
+    // "Always allow" answers a gate before there is one, so it lands as approved.
+    const gating = state === "waiting" || decidedBy === "always-allow";
+    const reported = (c: ToolCall): boolean =>
+      gating && c.state === "ungated" && c.tool === name && this.prints.get(c) === print;
     const existing = known
       ? this.calls.find((c) => c.id === known)
-      : this.calls.find((c) => this.orphaned.has(c.id) && c.tool === name && c.target === target);
+      : ([...this.calls].reverse().find(reported) ??
+        this.calls.find((c) => this.orphaned.has(c.id) && c.tool === name && c.target === target));
     if (existing) {
       this.orphaned.delete(existing.id);
       this.apply(existing, state, decidedBy);
@@ -231,6 +247,7 @@ export class ToolHistory {
       ...(decidedBy ? { decidedBy } : {}),
     };
     this.calls.push(call);
+    if (state === "ungated") this.prints.set(call, print);
     if (this.calls.length > TOOL_HISTORY_CAP) {
       // A waiting row is one somebody still has to hear the end of, so the
       // oldest settled one goes instead.
