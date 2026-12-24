@@ -2912,7 +2912,8 @@ stops the run early, which looks caught and measures nothing.
 ## Which database errors start the cooldown (DRY-116)
 
 `store-errors.mts` holds both halves. A statement the database rejected (a taken
-account name, a NUL byte in a login name or a saved desk) leaves `/healthz` ok
+account name, a NUL byte in a login name or a saved desk, a deadlock, a server
+limit) leaves `/healthz` ok
 and the next login working. A database that cannot be used (missing table,
 statement timeout, failed migration, stopped container) still cools down, and
 the window still widens 10s → 20s → 30s.
@@ -2928,7 +2929,7 @@ docker rm -fv dry116-pg
 
 It drops the database's `public` schema and stops the container, so give it one
 of its own, without `--rm`. It takes about two minutes: the windows are
-constants, so it waits them out. The full run is **36 passed**.
+constants, so it waits them out. The full run is **42 passed**.
 
 The outage here is a `docker stop`, which refuses instantly. That is enough to
 say which errors cool and nothing about what an outage costs in time; the
@@ -2942,9 +2943,9 @@ ln -s "$PWD/node_modules" /tmp/d116-base/node_modules
 ln -s "$PWD/daemon/node_modules" /tmp/d116-base/daemon/node_modules
 ```
 
-`DAEMON_ROOT=/tmp/d116-base` against the unpatched daemon: **24 passed, 12
-failed**. Six are the taken name, five the NUL bytes, and one the backoff that a
-rejected statement should have reset.
+`DAEMON_ROOT=/tmp/d116-base` against the unpatched daemon: **26 passed, 16
+failed**. Six are the taken name, five the NUL bytes, four the raised 40P01 and
+54000, and one the backoff that a rejected statement should have reset.
 
 
 One mutation at a time, each on a copy of the tree passed as `DAEMON_ROOT`:
@@ -2954,4 +2955,5 @@ One mutation at a time, each on a copy of the tree passed as `DAEMON_ROOT`:
 | a migration error is classified like a query error | 1 |
 | a rejected statement leaves the cooldown state alone | 1 |
 | class 42 counts as a healthy answer | 2 |
+| classes 40 and 54 are dropped from the list | 4 |
 | an error with no SQLSTATE counts as a healthy answer | 5 |

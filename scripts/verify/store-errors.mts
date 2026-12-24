@@ -251,6 +251,20 @@ async function main(): Promise<void> {
   const desk = await workspace();
   check("and the desk can still be read", desk.status === 200, shown(desk));
 
+  // Classes 40 and 54 have no natural trigger a harness can hit on demand, so a
+  // trigger raises them on the desk's insert.
+  for (const [name, code] of [["a deadlock", "40P01"], ["a server limit", "54000"]] as const) {
+    await settle();
+    sql(`create function dry116_raise() returns trigger language plpgsql as
+           $f$ begin raise exception 'dry116 ${code}' using errcode = '${code}'; end $f$;
+         create trigger dry116_raise before insert on workspaces
+           for each row execute function dry116_raise()`);
+    const raised = await call("PUT", "/api/workspace", { version: 2, layout: "tile", windows: [] });
+    check(`${name} (${code}) reaches the caller`, raised.raw.includes(`dry116 ${code}`), shown(raised));
+    await unharmed(`${name} (${code})`);
+    sql("drop trigger dry116_raise on workspaces; drop function dry116_raise()");
+  }
+
   console.log("\n4. a database that answers but cannot be used (42P01)");
   await settle();
   sql("alter table workspaces rename to workspaces_gone");
