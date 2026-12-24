@@ -47,6 +47,8 @@ A gate settled this way is recorded `unanswered`: Drydock decided nothing.
 - A tool still running after someone answered "Yes" keeps its card until it
   finishes. If that outlasts the unattended timeout, the run is failed.
 - A multiple-choice question still goes to the terminal (DRY-122).
+- So does a `Bash` call, or any other in `GATED_TOOLS`, that matches an `ask` rule:
+  the CLI asks again after Drydock's approval (DRY-123).
 
 ## Verify
 

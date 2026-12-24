@@ -27,6 +27,9 @@ Measured on Claude Code 2.1.358 in `manual` mode:
 4. **A finished plan reports an empty input.** `callFinished` matches gates by
    input, so for `ExitPlanMode` it goes by the name alone. Otherwise a plan
    approved in the terminal keeps its gate, and an unattended run is failed for it.
+5. **One `Monitor` call raises two gates.** The CLI runs the PreToolUse hook for it
+   as `Bash`, ignores the allow, and then asks as `Monitor`. Only the second
+   approval counts (DRY-123).
 
 ## Cost
 
