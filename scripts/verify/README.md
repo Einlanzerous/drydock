@@ -3206,7 +3206,7 @@ adopted.
 (cd daemon && node --import tsx ../scripts/verify/presence.mts)
 ```
 
-**56 passed**, in about a minute. `DAEMON_ENV` adds to the daemon's environment;
+**57 passed**, in about a minute. `DAEMON_ENV` adds to the daemon's environment;
 with a throwaway `DRYDOCK_DATABASE_URL` in it the count is the same.
 
 Section 4 waits for the ended sessions' sockets to go before it starts the next
@@ -3215,7 +3215,7 @@ or skip them (DRY-125).
 
 ### Making sure this one still discriminates
 
-`DAEMON_ROOT` against the unpatched daemon (`bebb3a1`): **3 passed, 52 failed**. The three
+`DAEMON_ROOT` against the unpatched daemon (`bebb3a1`): **3 passed, 53 failed**. The three
 are the daemons that should say nothing. It takes a few minutes, because every
 missing report is waited for.
 
@@ -3235,6 +3235,7 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 | every unattended ending claims a comment | 8 |
 | a run that was taken over still claims one | 1 |
 | a lost failure comment leaves an earlier claim standing | 1 |
+| so does a failure while the daemon was down | 1 |
 | the comment is not remembered across a restart | 2 |
 | a second comment after a restart | 1 |
 | `done` is not retried | 2 |

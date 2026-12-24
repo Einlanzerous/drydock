@@ -912,7 +912,6 @@ export class PtySession {
     // the back door), and it keeps this ending the same shape as the one the
     // live path produces — transcript kept, no tracker comment.
     session.stoppedByRequest = Boolean(meta.killedAt);
-    session.outcomeCommented = Boolean(readToolHistory(meta.id)?.outcomeCommented);
     if (exitCode !== 0 && !session.stoppedByRequest) {
       session.failure = {
         at: endedAt,
@@ -920,6 +919,10 @@ export class PtySession {
         lastLine: session.lastOutputLine(),
       };
     }
+    // A comment from before we went down was about the turn it handed back, so it
+    // does not cover a failure since (DRY-107).
+    session.outcomeCommented =
+      !session.failure && Boolean(readToolHistory(meta.id)?.outcomeCommented);
     return session;
   }
 

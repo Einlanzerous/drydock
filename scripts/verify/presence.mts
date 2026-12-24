@@ -419,26 +419,29 @@ async function restart(daemon: ChildProcess): Promise<ChildProcess> {
   const waiting = await spawn();
   const gone = await spawn();
   const commented = await spawn({ autonomous: true });
+  const broke = await spawn({ autonomous: true });
   const unheard = await spawn({ autonomous: true });
   const later = await spawn({ autonomous: true });
-  for (const id of [busy, waiting, gone, commented, unheard, later]) await becomes(id, "working");
+  for (const id of [busy, waiting, gone, commented, broke, unheard, later]) await becomes(id, "working");
   await hook(waiting, "stop");
   const n = comments.length;
   await hook(commented, "stop");
+  await hook(broke, "stop");
   await hook(later, "stop");
-  await until(() => comments.length === n + 2);
+  await until(() => comments.length === n + 3);
   await becomes(waiting, "waiting/turn");
   await sleep(200);
   await stop(daemon);
-  const all = [busy, waiting, gone, commented, unheard, later];
+  const all = [busy, waiting, gone, commented, broke, unheard, later];
   const heard = all.every((id) => of(id).length > 0);
   check("stopping the daemon ends no session", heard && all.every((id) => dones(id).length === 0));
   for (const id of [gone, commented, unheard]) leave(id);
+  fs.writeFileSync(`${VERIFY}/exit-${broke}`, "1");
   // The socket outlives the exit record by a moment, and a daemon that finds one
   // adopts the session as running. Those are two paths, and this is the other one.
   const down = (id: string): boolean =>
     fs.existsSync(`${SESSIONS}${id}.exit.json`) && !fs.readdirSync(SESSIONS).some((f) => f.endsWith(".sock") && id.startsWith(f.slice(0, -5)));
-  if (!(await until(() => [gone, commented, unheard].every(down), 5_000))) throw new Error("they never went down");
+  if (!(await until(() => [gone, commented, broke, unheard].every(down), 5_000))) throw new Error("they never went down");
   const at = reports.length;
   const next = await start();
   check("a surviving session goes on under the same ref", await until(() => reports.slice(at).some((r) => r.session_ref === busy)));
@@ -448,12 +451,15 @@ async function restart(daemon: ChildProcess): Promise<ChildProcess> {
   await until(() => dones(commented).length === 1 && dones(unheard).length === 1);
   check("so is a run whose handoff was already written, comment and all",
     dones(commented)[0]?.ending_commented === true, JSON.stringify(dones(commented)[0] ?? null));
-  check("and one that gets its comment only now", comments.length === n + 3 && dones(unheard)[0]?.ending_commented === true,
+  await until(() => dones(broke).length === 1);
+  check("but one that failed since is not covered by that comment",
+    dones(broke).length === 1 && !dones(broke)[0].ending_commented, JSON.stringify(dones(broke)[0] ?? null));
+  check("and one that gets its comment only now", comments.length === n + 4 && dones(unheard)[0]?.ending_commented === true,
     `${comments.length - n} comments, ${JSON.stringify(dones(unheard)[0] ?? null)}`);
   leave(later);
   await until(() => dones(later).length === 1);
   check("a run that commented before the restart does not comment twice",
-    comments.length === n + 3 && dones(later)[0]?.ending_commented === true, `${comments.length - n} comments`);
+    comments.length === n + 4 && dones(later)[0]?.ending_commented === true, `${comments.length - n} comments`);
   await kill(busy);
   await kill(waiting);
   check("an adopted session's kill reports done", await until(() => dones(busy).length === 1 && dones(waiting).length === 1));
