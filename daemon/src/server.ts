@@ -430,9 +430,18 @@ function askUntilClosed(
   res.on("close", () => {
     if (!res.writableFinished && requestId) session.abandonGate(requestId, ranOut);
   });
-  return session.requestPermission(tool, input, toolUseId, (id) => {
+  // A wait for the spawn (DRY-124) can end after the agent has: no exit is left
+  // to close a gate raised now.
+  if (!session.running) {
+    session.noteToolCall(tool, input, toolUseId, "unanswered");
+    return Promise.resolve({ decision: "timeout" });
+  }
+  const outcome = session.requestPermission(tool, input, toolUseId, (id) => {
     requestId = id;
   });
+  // Or after the hook has gone, when the 'close' above has already fired.
+  if (res.destroyed && requestId) session.abandonGate(requestId, ranOut);
+  return outcome;
 }
 
 async function readJson(req: http.IncomingMessage): Promise<any> {
@@ -1669,8 +1678,10 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/hook/pretooluse" && req.method === "POST") {
       const sessionId =
         (req.headers["x-drydock-session"] as string | undefined) ?? "";
-      const session = manager.get(sessionId);
+      // Body first here and below: a request whose client leaves during the
+      // wait can no longer be read (DRY-124).
       const body = await readJson(req);
+      const session = await manager.whenRegistered(sessionId);
       if (!session) {
         return send(res, 404, { error: `unknown session ${sessionId}` });
       }
@@ -1758,8 +1769,8 @@ const server = http.createServer(async (req, res) => {
       req.method === "POST"
     ) {
       const sessionId = (req.headers["x-drydock-session"] as string | undefined) ?? "";
-      const session = manager.get(sessionId);
       const body = await readJson(req);
+      const session = await manager.whenRegistered(sessionId);
       if (!session) {
         return send(res, 404, { error: `unknown session ${sessionId}` });
       }
@@ -1817,8 +1828,8 @@ const server = http.createServer(async (req, res) => {
     // a hook that can stall the agent, and this one only feeds a caption.
     if (pathname === "/hook/activity" && req.method === "POST") {
       const sessionId = (req.headers["x-drydock-session"] as string | undefined) ?? "";
-      const session = manager.get(sessionId);
       const body = await readJson(req).catch(() => ({}));
+      const session = await manager.whenRegistered(sessionId);
       if (session && hookAuthorized(session, req) && typeof body?.tool_name === "string") {
         session.noteActivity(body.tool_name, body.tool_input ?? {});
         session.noteToolCall(body.tool_name, body.tool_input, body.tool_use_id, "ungated");
@@ -1839,8 +1850,8 @@ const server = http.createServer(async (req, res) => {
     // stop normally (no block).
     if (pathname === "/hook/stop" && req.method === "POST") {
       const sessionId = (req.headers["x-drydock-session"] as string | undefined) ?? "";
-      const session = manager.get(sessionId);
       const body = await readJson(req).catch(() => ({}));
+      const session = await manager.whenRegistered(sessionId);
       if (session && hookAuthorized(session, req)) {
         // The turn is over, so no call of it is left to be asked about.
         session.preAnswers.clear();
@@ -1858,7 +1869,8 @@ const server = http.createServer(async (req, res) => {
     // unknown one) get an empty object, which the hook treats as "no context".
     if (pathname === "/hook/sessionstart" && (req.method === "POST" || req.method === "GET")) {
       const sessionId = (req.headers["x-drydock-session"] as string | undefined) ?? "";
-      const session = manager.get(sessionId);
+      const body = req.method === "POST" ? await readJson(req).catch(() => ({})) : {};
+      const session = await manager.whenRegistered(sessionId);
       if (session && !hookAuthorized(session, req)) {
         log.warn("session-start hook rejected — wrong or missing session key", { id: session.id });
         return send(res, 401, { error: "bad session key" });
@@ -1867,7 +1879,7 @@ const server = http.createServer(async (req, res) => {
       // an agent session id worth recording, and it is the earliest moment we
       // can learn it (DRY-56).
       if (req.method === "POST") {
-        noteFromHook(session, await readJson(req).catch(() => ({})));
+        noteFromHook(session, body);
       }
       if (!session?.ticket) return send(res, 200, {});
       try {

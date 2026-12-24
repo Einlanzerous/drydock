@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { log } from "./log.js";
 import type { SessionHistoryRecorder } from "./history.js";
 import { forget, listMeta, readExitRecord, readScrollback } from "./sessions-dir.js";
@@ -18,6 +19,12 @@ import {
 /** In-memory registry of live sessions. One per wrapped CLI / shell. */
 export class SessionManager {
   private readonly sessions = new Map<string, PtySession>();
+
+  /**
+   * Spawns under way, by the id their agent already holds (DRY-124). Each
+   * settles when its spawn does, so the spawn's own deadlines bound the wait.
+   */
+  private readonly spawning = new Map<string, Promise<void>>();
 
   /**
    * Session history, when the tier keeps any (DRY-56).
@@ -139,12 +146,30 @@ export class SessionManager {
    * before the socket exists makes every attach a race.
    */
   async create(opts: SpawnOptions): Promise<PtySession> {
-    const session = await PtySession.spawn(opts, ...this.listeners());
-    this.sessions.set(session.id, session);
-    this.history?.started(session);
-    // Unless it is over already, which its exit has reported.
-    if (session.running) this.emitPresence(session);
-    return session;
+    // Minted here so it is known before the supervisor starts the agent.
+    const id = randomUUID();
+    let settle!: () => void;
+    this.spawning.set(id, new Promise((resolve) => (settle = resolve)));
+    try {
+      const session = await PtySession.spawn(id, opts, ...this.listeners());
+      this.sessions.set(session.id, session);
+      this.history?.started(session);
+      // Unless it is over already, which its exit has reported.
+      if (session.running) this.emitPresence(session);
+      return session;
+    } finally {
+      this.spawning.delete(id);
+      settle();
+    }
+  }
+
+  /**
+   * `get` for the agent's own hooks, which can arrive before its spawn is done
+   * (DRY-124). Only an id being spawned waits; any other is answered at once.
+   */
+  async whenRegistered(id: string): Promise<PtySession | undefined> {
+    await this.spawning.get(id);
+    return this.get(id);
   }
 
   /**

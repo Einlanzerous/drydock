@@ -46,6 +46,8 @@ export class SessionHistoryRecorder {
   private readonly touched = new Map<string, number>();
   /** Sessions whose agent id is already on record; see noteAgentSessionId. */
   private readonly agentIdRecorded = new Set<string>();
+  /** Start rows still being written, by session id (DRY-124). */
+  private readonly starting = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly history: SessionHistory | undefined,
@@ -77,7 +79,9 @@ export class SessionHistoryRecorder {
   started(session: PtySession): void {
     if (!this.history) return;
     const row = session.historyStart();
-    this.fire("record a session start", row.id, this.history.start(this.ownerOf(session), row));
+    const start = this.history.start(this.ownerOf(session), row);
+    this.starting.set(row.id, start.catch(() => {}).finally(() => this.starting.delete(row.id)));
+    this.fire("record a session start", row.id, start);
     // Prune on spawn rather than on a timer: it is the one moment we know the
     // daemon is awake and doing something anyway, and a host that never spawns
     // anything has no history to trim. A timer would be a wakeup on an idle
@@ -149,11 +153,13 @@ export class SessionHistoryRecorder {
   noteAgentSessionId(session: PtySession, agentSessionId: string): void {
     if (!this.history || this.agentIdRecorded.has(session.id)) return;
     this.agentIdRecorded.add(session.id);
-    this.fire(
-      "record an agent session id",
-      session.id,
-      this.history.noteAgentSessionId(this.ownerOf(session), session.id, agentSessionId),
-    );
+    const owner = this.ownerOf(session);
+    const write = () => this.history!.noteAgentSessionId(owner, session.id, agentSessionId);
+    // Behind the insert (DRY-124): a hook released as the spawn finishes would
+    // otherwise update a row that another connection has yet to add, and match
+    // nothing, for good.
+    const start = this.starting.get(session.id);
+    this.fire("record an agent session id", session.id, start ? start.then(write) : write());
   }
 
   /**
