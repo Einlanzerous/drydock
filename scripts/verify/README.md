@@ -2376,6 +2376,22 @@ in the same round that does not (`the heading rendered as a heading at all`
 guards the font-size comparison beside it, which reads 0 vs 0 when nothing
 rendered).
 
+## A subagent's caption (DRY-115)
+
+`agent-caption.mts` holds down that a hook naming `Agent` or `Task` puts the
+subagent's description on the rail, and that the autonomous report matcher names
+both. It starts its own daemon on :4423 and bills nothing. Run it when touching
+`describeToolCall` in `daemon/src/session.ts` or `REPORTED_TOOLS` in `hooks.ts`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/agent-caption.mts)   # 6 passed, 0 failed
+```
+
+**Make it fail:** `DAEMON_ROOT=<checkout of 1.11.0>`: **3 passed, 3 failed**.
+
+A new name for a tool would not show up here: it was found by watching a real
+run's `activity`.
+
 ## Status toasts (DRY-100)
 
 The desk's four status surfaces — the poll's error, a failed action, a
@@ -2465,6 +2481,27 @@ section (the terminals lose 15 / 49 / 35px of height, and are still animating ba
 when the toast has gone, so the "…none did when it went" checks fail too). The
 real tree is 0. Restore both files and confirm with a checksum before committing —
 a mutation left in the tree ships.
+
+## The mode an agent is started in (DRY-112)
+
+`permission-mode.mts` holds down that every `claude` is started with
+`--permission-mode`, `manual` as `default`: on a stand-in host whose own default
+is `auto`, a `manual` run gates its first Bash or Write, supervised and
+unattended; the other modes are unchanged; and a hook reporting another mode is
+logged once. It starts its own daemon on :4422 and bills nothing. Run it when
+touching `resolveSpawn` or `noteReportedMode` in `daemon/src/session.ts`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/permission-mode.mts)   # 31 passed, 0 failed
+```
+
+**Make it fail:** `DAEMON_ROOT=<checkout of 1.11.0>` (the archive-and-symlink
+recipe under DRY-110 below): **11 passed, 20 failed**.
+
+A stand-in cannot show that the real CLI takes the spelling. That was checked by
+hand with `claude` 2.1.345 and 2.1.357, supervised and unattended: run one
+`manual` session with an `echo` prompt on a throwaway daemon and look for
+`pendingPermissions: 1`. Repeat it if the CLI renames its modes.
 
 ## A link to one session (DRY-108)
 
@@ -2948,3 +2985,49 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`, with
 | an always-allowed call does not take it over | 1 |
 | `callFinished` ignores `tool_use_id` | 1 |
 | `callFinished` ignores the input | 1 |
+
+## A token that can only watch (DRY-106)
+
+`read-token.mts` runs its own daemons, in each auth mode and on both state tiers,
+and compares a read token with the owner on the same requests. It takes the route
+list out of `server.ts` and fails if it meets a `pathname` it can't account for,
+so a new route is covered without editing it. Side by side, about 20 seconds:
+
+```sh
+docker run -d --rm --name dry106-pg -e POSTGRES_PASSWORD=dry106 \
+  -p 127.0.0.1:55416:5432 postgres:17-alpine      # throwaway: it creates databases
+export DRY106_DATABASE_URL=postgres://postgres:dry106@127.0.0.1:55416/postgres
+port=4422
+for only in script off single off-pg single-pg multi-pg; do
+  (cd daemon && ONLY=$only PORT=$port node --import tsx ../scripts/verify/read-token.mts \
+     > /tmp/read-token-$only.txt; tail -1 /tmp/read-token-$only.txt) &
+  port=$((port + 3))
+done; wait
+docker stop dry106-pg
+```
+
+Without the database the three `-pg` runs SKIP, `multi` among them. The full run is
+**14 + 99 + 98 + 99 + 98 + 102 = 510 passed**.
+
+`read-token-note.mts` checks the ticket panel's line in a browser. It uses the
+single and multi halves of the DRY-27 rig above, each daemon also started with a
+`DRYDOCK_ACCESS_TOKENS_FILE`, given here as `SINGLE_TOKENS` and `MULTI_TOKENS`. It
+writes and deletes those files. With no token file `auth.mts` must pass unchanged.
+
+### Making sure this one still discriminates
+
+Break a COPY of `daemon/` (with `node_modules` linked, as for DRY-110) and point
+`DAEMON_ROOT` at it. Failures per run, in the order above:
+
+| broken copy | script | off | single | off-pg | single-pg | multi-pg |
+|---|---|---|---|---|---|---|
+| a reader falls through to the main chain | 1 | 6* | 17* | 6* | 17* | 17* |
+| `mayDrive` from `ownedBy` decides a reader's frames | 0 | 4 | 4 | 4 | 4 | 0 |
+| `gate-resolved` goes to a reader unfiltered | 0 | 2 | 2 | 2 | 2 | 2 |
+| the auth-off check comes before the token check | 1 | 7* | 0 | 7* | 0 | 0 |
+| `watchable` is always true | 0 | 12 | 12 | 12 | 12 | 12 |
+| the replay counts toward the backlog | 0 | 1 | 1 | 1 | 1 | 1 |
+
+`*` stopped early: the reader got in and killed the session the rest is about. The
+zeros are why every mode is run: `ownedBy` really is false for a stranger in
+`multi`, and the auth-off check only matters with auth off.

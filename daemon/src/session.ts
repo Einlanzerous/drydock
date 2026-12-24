@@ -2,9 +2,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
+import { Backlog } from "./backlog.js";
 import { CONFIG } from "./config.js";
 import { CLAUDE_SETTINGS_PATH, CLAUDE_SETTINGS_PATH_AUTONOMOUS } from "./hooks.js";
 import { log } from "./log.js";
+import { cliPermissionMode } from "./config.js";
 import {
   assertSocketPathFits,
   forget,
@@ -33,6 +35,9 @@ import type {
   ToolCallState,
   ToolHistoryResponse,
 } from "./protocol.js";
+
+/** Close code for a reader that stopped keeping up: "try again later" (DRY-106). */
+const CLOSE_BEHIND = 1013;
 
 /**
  * How finely a seeded replay is cut before it enters the ring (DRY-79).
@@ -266,11 +271,9 @@ function resolveSpawn(
     // Autonomous runs get the settings file that also reports activity, so the
     // rail's action line has a source; supervised sessions don't pay for it.
     const settings = autonomous ? CLAUDE_SETTINGS_PATH_AUTONOMOUS : CLAUDE_SETTINGS_PATH;
-    // `manual` is passed by OMITTING the flag: it IS the CLI's no-flag default
-    // (a bare `claude` reports "manual mode on"), so the safe posture stays the
-    // exact command line that shipped rather than one that depends on the CLI
-    // keeping that spelling.
-    const modeArgs = mode === "manual" ? [] : ["--permission-mode", mode];
+    // Named even for `manual`, so the host's CLI settings can't loosen a run
+    // (DRY-112). Ahead of `args`, so a caller's own flag still wins.
+    const modeArgs = ["--permission-mode", cliPermissionMode(mode)];
     return { file: "claude", args: ["--settings", settings, ...modeArgs, ...args] };
   }
   return { file: command, args };
@@ -314,6 +317,7 @@ function describeToolCall(tool: string, input: unknown): string {
     case "WebSearch":
       return arg("url") ?? arg("query") ?? "looking something up";
     case "Task":
+    case "Agent": // the CLI's newer name for it (DRY-115)
       return arg("description") ?? "running a subagent";
     default:
       return tool;
@@ -469,6 +473,13 @@ export class PtySession {
   private everythingSeen = true;
 
   private readonly clients = new Set<WebSocket>();
+  /**
+   * The clients in `clients` that hold a read token (DRY-106), by consumer.
+   *
+   * Kept beside the set rather than instead of it: a reader gets every frame
+   * anybody else does, and what differs is that nobody trusts it to keep up.
+   */
+  private readonly watchers = new Map<WebSocket, { consumer: string; backlog: Backlog }>();
   private readonly pending = new Map<string, PendingPermission>();
 
   /** What the agent is doing now, for the rail's action line (DRY-49). */
@@ -478,6 +489,7 @@ export class PtySession {
   /** Recent tool calls and the model the CLI last named (DRY-110). */
   private readonly tools = new ToolHistory();
   private model?: string;
+  private readonly reportedModes = new Set<string>();
   /**
    * Tools this run has been told to stop asking about ("Always allow Bash",
    * deferred here from DRY-50). Session-scoped AND tool-scoped, held in memory
@@ -583,6 +595,20 @@ export class PtySession {
   ownedBy(viewer: string): boolean {
     if (!ownershipApplies()) return true;
     return !this.owner || this.owner === viewer;
+  }
+
+  /**
+   * May a read token see this at all? (DRY-106)
+   *
+   * Not a question about who owns it: whoever can see a ticket's project may see
+   * the runs on it, private ones included, and this daemon cannot check project
+   * access, so the token's holder does. A session with no ticket belongs to no
+   * project. Neither does the zsh half of a workspace, which is a person's own
+   * shell; it carries no ticket today, and the second test keeps it out if that
+   * ever changes.
+   */
+  get watchable(): boolean {
+    return Boolean(this.ticket) && !this.companionOf;
   }
 
   /**
@@ -1238,6 +1264,24 @@ export class PtySession {
     this.notifyTool(this, call);
   }
 
+  /**
+   * Say so when a hook reports a permission mode this run was not started with
+   * (DRY-112). The daemon still goes by the hook, because that is the mode the
+   * CLI is really in (a person can change it in the terminal), so the log is
+   * where a run labelled `manual` that no longer asks shows up. Once per mode.
+   */
+  noteReportedMode(reported: unknown): void {
+    if (typeof reported !== "string" || !reported) return;
+    const started = cliPermissionMode(this.permissionMode);
+    if (reported === started || this.reportedModes.has(reported)) return;
+    this.reportedModes.add(reported);
+    log.warn("agent reports a permission mode it was not started with", {
+      id: this.id,
+      started,
+      reported,
+    });
+  }
+
   /** The model a hook just named. Kept until another one is. */
   noteModel(model: string | undefined): void {
     if (!model || model === this.model) return;
@@ -1287,11 +1331,17 @@ export class PtySession {
     }
   }
 
-  /** Attach a client: replay scrollback, then stream live + any open gates. */
-  attach(ws: WebSocket): void {
+  /**
+   * Attach a client: replay scrollback, then stream live + any open gates.
+   *
+   * `consumer` names the holder of a read token (DRY-106). It changes what the
+   * daemon tolerates from the socket, not what it sends, bar the `size` frames.
+   */
+  attach(ws: WebSocket, consumer?: string): void {
     this.clients.add(ws);
-    log.info("client attached", {
+    log.info(consumer ? "reader attached" : "client attached", {
       id: this.id,
+      consumer,
       clients: this.clients.size,
       replayBytes: this.scrollbackBytes,
     });
@@ -1313,6 +1363,12 @@ export class PtySession {
     if (this.idle) this.send(ws, { type: "idle", idle: true });
     for (const gate of this.pendingGates()) {
       this.send(ws, { type: "permission-request", ...gate });
+    }
+    if (consumer) {
+      // After the last catch-up frame, so all of them are exempt.
+      const backlog = new Backlog();
+      backlog.startAt(ws.bufferedAmount);
+      this.watchers.set(ws, { consumer, backlog });
     }
   }
 
@@ -1349,7 +1405,13 @@ export class PtySession {
 
   detach(ws: WebSocket): void {
     if (!this.clients.delete(ws)) return; // already dropped (e.g. by an error)
-    log.info("client detached", { id: this.id, clients: this.clients.size });
+    const consumer = this.watchers.get(ws)?.consumer;
+    this.watchers.delete(ws);
+    log.info(consumer ? "reader detached" : "client detached", {
+      id: this.id,
+      consumer,
+      clients: this.clients.size,
+    });
   }
 
   /**
@@ -1384,8 +1446,16 @@ export class PtySession {
 
   resize(cols: number, rows: number): void {
     if (this.status !== "running") return;
+    const changed = cols !== this.cols || rows !== this.rows;
     this.cols = cols;
     this.rows = rows;
+    // Only watchers are told (DRY-106). Whoever else is attached either sent
+    // this or fits its own pane; a watcher has no size of its own, and would go
+    // on drawing at the old width. Before the PTY hears it, so the frame lands
+    // ahead of the first bytes drawn at the new one.
+    if (changed) {
+      for (const ws of this.watchers.keys()) this.send(ws, { type: "size", cols, rows });
+    }
     try {
       this.link?.resize(cols, rows);
     } catch {
@@ -1651,6 +1721,18 @@ export class PtySession {
     const payload = JSON.stringify(msg);
     for (const ws of this.clients) {
       if (ws.readyState === ws.OPEN) ws.send(payload);
+      const watcher = this.watchers.get(ws);
+      if (watcher?.backlog.exceeded(ws.bufferedAmount)) {
+        log.warn("reader fell behind — closing it", {
+          id: this.id,
+          consumer: watcher.consumer,
+          queued: ws.bufferedAmount,
+        });
+        // Detached first, so nothing more is queued for it. A peer that never
+        // reads the close frame is cut off by ws's own close timeout.
+        this.detach(ws);
+        ws.close(CLOSE_BEHIND, "fell behind");
+      }
     }
   }
 }

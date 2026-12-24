@@ -43,6 +43,8 @@ const props = defineProps<{
    * the field above; without it every ticket takes `agentPrompt`.
    */
   agentPrompts?: AgentPrompts;
+  /** Who can watch a run on this ticket from outside this Drydock (DRY-106). */
+  watchers?: string[];
 }>();
 // DRY-15: a ticket spawn can isolate into a git worktree. `worktree` is the path
 // to use, or `false` to run directly in `cwd`; `branch` overrides the branch name.
@@ -73,6 +75,18 @@ const emit = defineEmits<{
   (e: "focus"): void;
   (e: "close"): void;
 }>();
+
+/** Empty when nobody else can, which is every daemon with no read tokens. */
+const watchedFrom = computed(() =>
+  props.watchers?.length
+    ? `Runs on this ticket can also be watched from: ${props.watchers.join(", ")}`
+    : "",
+);
+const sharedTitle = computed(
+  () =>
+    "Everyone signed in to this Drydock can see the run and watch its terminal. They cannot type into it, stop it, or answer its permission gates." +
+    (watchedFrom.value ? ` ${watchedFrom.value}.` : ""),
+);
 
 // Float position. `null` means "not dragged yet" → CSS centers it near the top;
 // the first drag pins it to explicit pixels. Reset whenever the ticket changes.
@@ -738,6 +752,10 @@ function jumpToThread(): void {
          can be, and a static explanation is the one thing here that has no
          claim on permanent screen space. -->
     <span class="hint">The ticket body is attached as context via the SessionStart hook.</span>
+    <!-- DRY-106. In every auth mode, not only where `Shared` is drawn: a private
+         run on a ticket is watched too, and a single-account daemon has no
+         `Shared` to say it beside. Up here for the reason above. -->
+    <span v-if="watchedFrom" class="hint watched">{{ watchedFrom }}</span>
     <div class="actions">
       <div class="actrow">
         <div class="opts">
@@ -764,7 +782,7 @@ function jumpToThread(): void {
           <label
             v-if="multiUser"
             class="autotoggle"
-            title="Everyone signed in to this Drydock can see the run and watch its terminal. They cannot type into it, stop it, or answer its permission gates."
+            :title="sharedTitle"
           >
             <input type="checkbox" v-model="shared" />
             Shared
