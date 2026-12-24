@@ -2946,3 +2946,12 @@ ln -s "$PWD/daemon/node_modules" /tmp/d116-base/daemon/node_modules
 failed**. Six are the taken name, five the NUL bytes, and one the backoff that a
 rejected statement should have reset.
 
+
+One mutation at a time, each on a copy of the tree passed as `DAEMON_ROOT`:
+
+| mutation in `postgres.ts` | fails |
+|---|---|
+| a migration error is classified like a query error | 1 |
+| a rejected statement leaves the cooldown state alone | 1 |
+| class 42 counts as a healthy answer | 2 |
+| an error with no SQLSTATE counts as a healthy answer | 5 |
