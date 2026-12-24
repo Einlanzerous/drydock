@@ -414,16 +414,13 @@ function send(res: http.ServerResponse, status: number, body: unknown): void {
  */
 function askUntilClosed(
   session: PtySession,
-  req: http.IncomingMessage,
   res: http.ServerResponse,
   tool: string,
   input: unknown,
   toolUseId: unknown,
+  /** The hook may only have run out, so its closing doesn't say anybody was there. */
+  ranOut = false,
 ): ReturnType<PtySession["requestPermission"]> {
-  // Without the header, the hook of an agent started before DRY-120. It runs out
-  // long before an unattended gate does, so its closing says nothing about
-  // whether anybody was there.
-  const ranOut = session.isAutonomous && !req.headers["x-drydock-outlasts-gate"];
   let requestId: string | undefined;
   res.on("close", () => {
     if (!res.writableFinished && requestId) session.abandonGate(requestId, ranOut);
@@ -1713,7 +1710,11 @@ const server = http.createServer(async (req, res) => {
           },
         });
       }
-      const outcome = await askUntilClosed(session, req, res, tool, body.tool_input ?? {}, body.tool_use_id);
+      // Without the header, the ten-minute hook of an agent started before
+      // DRY-120, which an unattended gate outlives. Only this route ever had one:
+      // the PermissionRequest hook has waited a day since it was added.
+      const ranOut = session.isAutonomous && !req.headers["x-drydock-outlasts-gate"];
+      const outcome = await askUntilClosed(session, res, tool, body.tool_input ?? {}, body.tool_use_id, ranOut);
       if (outcome.decision === "timeout") {
         return send(res, 200, {}); // defer to the CLI's own prompt
       }
@@ -1763,7 +1764,7 @@ const server = http.createServer(async (req, res) => {
       // the tool runs whatever we say; here, under `dontAsk`, the CLI is about to
       // refuse, and an allow would grant what the user's mode withholds.
       if (body.permission_mode === "dontAsk") return send(res, 200, {});
-      const outcome = await askUntilClosed(session, req, res, tool, input, undefined);
+      const outcome = await askUntilClosed(session, res, tool, input, undefined);
       if (outcome.decision === "timeout") {
         return send(res, 200, {}); // the CLI's own dialog is still up
       }

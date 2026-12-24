@@ -3044,21 +3044,22 @@ seconds, and checks what the hook prints. Starts its own daemons on :4530
 after **eleven real minutes**, because only the CLI can show that it lets a hook
 wait that long. `REAL_CWD` as above.
 
-**20 passed**, and **5** for the long part.
+**21 passed**, and **5** for the long part.
 
 ### Making sure this one still discriminates
 
 `DAEMON_ROOT` against a checkout from before it (`68be562`, set up as for
-DRY-113): **9 passed, 11 failed**, and **4 passed, 1 failed** for the long part, where
+DRY-113): **10 passed, 11 failed**, and **4 passed, 1 failed** for the long part, where
 the approval is accepted and the command never runs.
 One mutation at a time:
 
 | mutation | fails |
 |---|---|
 | the unattended hook waits as long as the supervised one | 4 |
-| a closed connection is ignored | 8 |
+| a closed connection is ignored | 9 |
 | the deadline goes when an old hook runs out | 2 |
 | the new hook is taken for an old one | 1 |
+| an MCP hook without the header is taken for the ten-minute one | 1 |
 | the kept deadline ignores a take-over | 1 |
 | the kept deadline ignores that the run has ended | 1 |
 

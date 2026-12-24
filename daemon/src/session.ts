@@ -1618,7 +1618,7 @@ export class PtySession {
     }
   }
 
-  /** Supervised gates stay under the CLI's hook timeout; autonomous ones don't. */
+  /** How long a gate waits. Its hook has to wait longer (`SUPERVISED_WAIT_S`, hooks.ts). */
   private permissionTimeoutMs(): number {
     return this.autonomous
       ? CONFIG.autonomous.permissionTimeoutMs
@@ -1638,9 +1638,10 @@ export class PtySession {
    * run-end subscribers — a handoff document and a tracker comment.
    *
    * Returns that reason, for the caller to answer the hook with. The kill is
-   * deferred by a beat so the response actually reaches the CLI first: the denial reason is written into the transcript that the
-   * handoff document is made of, which is the difference between "the run
-   * failed" and "the run failed, and here is the sentence explaining why".
+   * deferred by a beat so the response actually reaches the CLI first: the
+   * denial reason is written into the transcript that the handoff document is
+   * made of, which is the difference between "the run failed" and "the run
+   * failed, and here is the sentence explaining why".
    */
   private failUnanswered(tool: string): string {
     // Minutes normally, seconds when the timeout is short — a test harness (or
