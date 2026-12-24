@@ -27,7 +27,7 @@ const RIGS = [
   { mode: "multi", shell: process.env.MULTI_SHELL ?? "http://127.0.0.1:5393", file: need("MULTI_TOKENS") },
 ];
 const TICKET = process.env.TICKET ?? "ARGY-89";
-/** Optional: where to leave `<mode>.png` of the panel. */
+/** Optional: where to leave `<mode>.png` of the panel's lower half. */
 const SHOTS = process.env.SHOTS;
 const NOTE = "Runs on this ticket can also be watched from: switchyard";
 
@@ -105,8 +105,12 @@ try {
       !!panel && !!send && send.y + send.height <= panel.y + panel.height + 1,
     );
     if (SHOTS) {
-      await page.locator(".panel .watched").scrollIntoViewIfNeeded();
-      await page.locator(".panel").screenshot({ path: `${SHOTS}/${mode}.png` });
+      // From the prompt down: above it are this host's paths.
+      const prompt = await page.locator(".panel textarea.prompt").boundingBox();
+      const { x, y, width, height } = panel!;
+      const top = prompt!.y - 24;
+      const clip = { x, y: top, width, height: y + height - top };
+      await page.screenshot({ path: `${SHOTS}/${mode}.png`, clip });
     }
     await context.close();
     fs.rmSync(file, { force: true });

@@ -2904,3 +2904,49 @@ never commit during the sweep.
 The route mutation has to keep answering for an unknown id
 (`manager.get(id) ?? sessionFor(…)`): a bare `manager.get` hangs the request and
 stops the run early, which looks caught and measures nothing.
+
+## A token that can only watch (DRY-106)
+
+`read-token.mts` runs its own daemons, in each auth mode and on both state tiers,
+and compares a read token with the owner on the same requests. It takes the route
+list out of `server.ts` and fails if it meets a `pathname` it can't account for,
+so a new route is covered without editing it. Side by side, about 20 seconds:
+
+```sh
+docker run -d --rm --name dry106-pg -e POSTGRES_PASSWORD=dry106 \
+  -p 127.0.0.1:55416:5432 postgres:17-alpine      # throwaway: it creates databases
+export DRY106_DATABASE_URL=postgres://postgres:dry106@127.0.0.1:55416/postgres
+port=4422
+for only in script off single off-pg single-pg multi-pg; do
+  (cd daemon && ONLY=$only PORT=$port node --import tsx ../scripts/verify/read-token.mts \
+     > /tmp/read-token-$only.txt; tail -1 /tmp/read-token-$only.txt) &
+  port=$((port + 3))
+done; wait
+docker stop dry106-pg
+```
+
+Without the database the three `-pg` runs SKIP, `multi` among them. The full run is
+**14 + 99 + 98 + 99 + 98 + 102 = 510 passed**.
+
+`read-token-note.mts` checks the ticket panel's line in a browser. It uses the
+single and multi halves of the DRY-27 rig above, each daemon also started with a
+`DRYDOCK_ACCESS_TOKENS_FILE`, given here as `SINGLE_TOKENS` and `MULTI_TOKENS`. It
+writes and deletes those files. With no token file `auth.mts` must pass unchanged.
+
+### Making sure this one still discriminates
+
+Break a COPY of `daemon/` (with `node_modules` linked, as for DRY-110) and point
+`DAEMON_ROOT` at it. Failures per run, in the order above:
+
+| broken copy | script | off | single | off-pg | single-pg | multi-pg |
+|---|---|---|---|---|---|---|
+| a reader falls through to the main chain | 1 | 6* | 17* | 6* | 17* | 17* |
+| `mayDrive` from `ownedBy` decides a reader's frames | 0 | 4 | 4 | 4 | 4 | 0 |
+| `gate-resolved` goes to a reader unfiltered | 0 | 2 | 2 | 2 | 2 | 2 |
+| the auth-off check comes before the token check | 1 | 7* | 0 | 7* | 0 | 0 |
+| `watchable` is always true | 0 | 12 | 12 | 12 | 12 | 12 |
+| the replay counts toward the backlog | 0 | 1 | 1 | 1 | 1 | 1 |
+
+`*` stopped early: the reader got in and killed the session the rest is about. The
+zeros are why every mode is run: `ownedBy` really is false for a stranger in
+`multi`, and the auth-off check only matters with auth off.

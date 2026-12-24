@@ -16,7 +16,7 @@
 //     node --import tsx ../scripts/verify/read-token.mts)
 // A THROWAWAY database. Without one the three Postgres runs SKIP, `multi` among
 // them. ONLY=off,single-pg picks runs (`script` is the part before them), and
-// with a PORT and a database each they can go side by side, as the README does.
+// with a PORT each they can go side by side, as the README does.
 //
 // HOW TO MAKE IT FAIL (CLAUDE.md trap 5): DAEMON_ROOT=<a broken copy>. The README
 // lists the copies and the measured counts.
@@ -96,6 +96,28 @@ interface Mode {
 /** Every token this run issued, to look for in the log at the end. */
 const issued: string[] = [];
 const PASSWORD = crypto.randomBytes(12).toString("hex");
+
+/**
+ * A database of its own for each run. The first account is seeded once per
+ * database, so a second run on the same one could not sign in with its password.
+ */
+async function freshDatabase(): Promise<string> {
+  const { Client: Pg } = createRequire(path.join(REPO, "daemon/package.json"))("pg") as {
+    Client: new (url: string) => {
+      connect(): Promise<void>;
+      query(sql: string): Promise<unknown>;
+      end(): Promise<void>;
+    };
+  };
+  const name = `read_token_${crypto.randomBytes(6).toString("hex")}`;
+  const admin = new Pg(DATABASE_URL!);
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${name}`);
+  await admin.end();
+  const url = new URL(DATABASE_URL!);
+  url.pathname = `/${name}`;
+  return url.href;
+}
 
 const daemons = new Set<ChildProcess>();
 
@@ -230,13 +252,13 @@ class Client {
     readonly owner: string | undefined,
   ) {}
 
-  async call(method: string, url: string, token?: string, body?: unknown, headers: Headers = {}) {
+  async call(method: string, url: string, token?: string, body?: unknown, headers: Headers = {}, ms = 10_000) {
     const res = await fetch(`http://127.0.0.1:${this.port}${url}`, {
       method,
       headers: { "Content-Type": "application/json", ...bearer(token), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
       // Only a route that streams is still open by then, and its status is in.
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(ms),
     });
     const raw = res.headers.get("content-type")?.includes("event-stream")
       ? (await res.body?.cancel(), "")
@@ -445,7 +467,7 @@ async function run(mode: Mode, port: number): Promise<void> {
   const extra: Record<string, string> = {
     ...(mode.auth === "off" ? {} : { DRYDOCK_AUTH_PASSWORD: PASSWORD }),
     ...(mode.auth === "multi" ? { DRYDOCK_MULTI_USER: "1" } : {}),
-    ...(mode.db ? { DRYDOCK_DATABASE_URL: DATABASE_URL! } : {}),
+    ...(mode.db ? { DRYDOCK_DATABASE_URL: await freshDatabase() } : {}),
   };
   const daemon = await start(ROOT, port, extra);
   const login = async (name: string): Promise<string | undefined> => {
@@ -515,17 +537,16 @@ async function run(mode: Mode, port: number): Promise<void> {
     tool_name: "Bash", tool_input: { command: "x" }, path: CWD, windows: [], autonomous: false,
   };
   const wrong: string[] = [];
+  const asWatched = c.hookHeaders(watched);
   for (const route of routes) {
     for (const method of METHODS) {
-      const res = await c.call(
-        method,
-        route.path.replace("{id}", watched),
-        A,
-        method === "GET" || method === "HEAD" ? undefined : body,
-        c.hookHeaders(watched),
-      );
-      const want = allowed(method, route.path) ? [200] : [403];
-      if (!want.includes(res.status)) wrong.push(`${method} ${route.path} → ${res.status}`);
+      const sent = method === "GET" || method === "HEAD" ? undefined : body;
+      // One that never answers has let the reader in, to raise a gate.
+      const status = await c
+        .call(method, route.path.replace("{id}", watched), A, sent, asWatched, 2_000)
+        .then((res) => res.status, () => 0);
+      const want = allowed(method, route.path) ? 200 : 403;
+      if (status !== want) wrong.push(`${method} ${route.path} → ${status || "no answer"}`);
     }
   }
   check("each route answers a reader as the table says", wrong.length === 0, wrong);

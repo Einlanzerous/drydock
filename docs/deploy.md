@@ -247,6 +247,32 @@ from `DRYDOCK_AUTH_USER`/`_PASSWORD*` and adopts the desk and session history
 already saved under `DRYDOCK_OWNER`; everyone else is added from the shell's
 Accounts panel.
 
+### Letting Switchyard watch (DRY-106)
+
+A read token watches ticketed runs and does nothing else (README, "A token that
+can only watch"). **Deploy first, then issue**: a daemon from before this with auth
+off does not look at tokens, and treats whoever sends one as the owner.
+
+```sh
+cd ~/.drydock/prod                 # the port, and so the file, comes from this .env
+node --import tsx scripts/access-token.mts issue switchyard | <store it in Signet>
+node --import tsx scripts/access-token.mts list
+node --import tsx scripts/access-token.mts revoke switchyard --audience read
+```
+
+`issue` prints the token to stdout only, and refuses to print it on a terminal
+unless you add `--show`. It cannot be shown again: `~/.drydock/access-tokens-4318.json`
+holds a hash. Check that path in the line each command prints to stderr. In Signet
+the token belongs to Switchyard's project, since Switchyard reads it.
+
+To replace one: revoke, issue, store, redeploy Switchyard. Its live terminal is
+unavailable in between. Revoking needs no restart here and closes open connections
+within five seconds; the daemon log says `read token revoked or expired`. Changing
+the Drydock password does not touch it.
+
+Private runs are not hidden from it. If a run must not be seen from Switchyard,
+start it without a ticket.
+
 ## Shell (container)
 
 Built and pushed by `.github/workflows/publish-shell.yml`, which publishes two
