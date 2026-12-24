@@ -2933,3 +2933,15 @@ ln -s "$PWD/daemon/node_modules" /tmp/d113-base/daemon/node_modules
 
 **8 passed, 29 failed**. The eight are the negatives (nothing is asked, the tool
 never runs) and the two things the CLI does by itself.
+
+One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`, with
+`STUB_ONLY=1`:
+
+| mutation | fails |
+|---|---|
+| no `PostToolUse` hook | 1 |
+| a closed connection is ignored | 2 |
+| `dontAsk` is treated like any mode | 1 |
+| the gate's `curl` stays at `-m 590` | 1 |
+| a gate does not take over the reported row | 1 |
+| `abandonGate` ignores the input | 1 |
