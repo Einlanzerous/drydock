@@ -7,6 +7,7 @@ import {
   PtySession,
   type GateEvent,
   type GateNotifier,
+  type PresenceNotifier,
   type RunEndNotifier,
   type RunEndReason,
   type SessionEndNotifier,
@@ -111,6 +112,28 @@ export class SessionManager {
   }
 
   /**
+   * Subscribers to what a session is doing, start to end (DRY-107). Handed the
+   * session, not a state: whoever reports it wants the state at sending time.
+   */
+  private readonly presenceListeners = new Set<PresenceNotifier>();
+
+  onPresence(listener: PresenceNotifier): () => void {
+    this.presenceListeners.add(listener);
+    return () => this.presenceListeners.delete(listener);
+  }
+
+  private emitPresence(session: PtySession): void {
+    for (const listener of this.presenceListeners) {
+      // Called from the gate path and the exit handler, same rule as the rest.
+      try {
+        listener(session);
+      } catch (err) {
+        log.warn("presence listener threw", { id: session.id, err: String(err) });
+      }
+    }
+  }
+
+  /**
    * Async since DRY-57: a spawn now waits for a detached supervisor to bind its
    * socket before the session is real. Callers must await it — answering 201
    * before the socket exists makes every attach a race.
@@ -119,6 +142,8 @@ export class SessionManager {
     const session = await PtySession.spawn(opts, ...this.listeners());
     this.sessions.set(session.id, session);
     this.history?.started(session);
+    // Unless it is over already, which its exit has reported.
+    if (session.running) this.emitPresence(session);
     return session;
   }
 
@@ -155,7 +180,9 @@ export class SessionManager {
     // would shuffle the desk on every restart.
     const adopted = await Promise.all(metas.map((meta) => this.reclaim(meta)));
     for (const session of adopted) {
-      if (session) this.sessions.set(session.id, session);
+      if (!session) continue;
+      this.sessions.set(session.id, session);
+      if (session.running) this.emitPresence(session);
     }
 
     log.info("reconciliation complete", { adopted: this.sessions.size });
@@ -231,6 +258,9 @@ export class SessionManager {
           exitCode: exit.exitCode,
           handoff: meta.handoff,
         });
+        // The artefacts were about an earlier moment, a turn handed back. That
+        // the process then ended is still news to the tracker (DRY-107).
+        this.emitPresence(PtySession.adoptExited(meta, exit.exitCode, exit.endedAt, undefined));
         forget(meta.id);
         return undefined;
       }
@@ -274,6 +304,7 @@ export class SessionManager {
       // handoff document, which is exactly what this call writes.
       // (DRY-56's tombstones are the surface that changes this.)
       session.announceMissedEnding();
+      this.emitPresence(session);
       forget(meta.id);
       return undefined;
     } catch (err) {
@@ -296,12 +327,19 @@ export class SessionManager {
   }
 
   /** The notifiers every PtySession factory takes, in order. */
-  private listeners(): [GateNotifier, RunEndNotifier, SessionEndNotifier, ToolNotifier] {
+  private listeners(): [
+    GateNotifier,
+    RunEndNotifier,
+    SessionEndNotifier,
+    ToolNotifier,
+    PresenceNotifier,
+  ] {
     return [
       (event) => this.emitGate(event),
       (s, reason) => this.emitRunEnd(s, reason),
       (s) => this.emitSessionEnd(s),
       (s, call) => this.emitToolCall(s, call),
+      (s) => this.emitPresence(s),
     ];
   }
 

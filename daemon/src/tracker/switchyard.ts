@@ -2,6 +2,7 @@ import { ChildStatsCache } from "./cache.js";
 import { requestSignal, withDeadline } from "./deadline.js";
 import { TrackerHttpError } from "./types.js";
 import type {
+  PresenceReport,
   Project,
   ReviewMode,
   Ticket,
@@ -222,10 +223,20 @@ function toComments(raw: SwitchyardComment[] | null | undefined): {
   return { comments, commentCount: comments.length };
 }
 
+/** `error.details.code`, which says which 409 a 409 is. A proxy's page has none. */
+function errorCode(text: string): string | undefined {
+  try {
+    const code = JSON.parse(text)?.error?.details?.code;
+    return typeof code === "string" ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class SwitchyardProvider implements TrackerProvider {
   readonly id = "switchyard";
   readonly name = "Switchyard";
-  readonly capabilities = { comment: true, transition: true };
+  readonly capabilities = { comment: true, transition: true, presence: true };
 
   private readonly baseUrl: string;
   private readonly token?: string;
@@ -274,9 +285,11 @@ export class SwitchyardProvider implements TrackerProvider {
       },
     });
     if (!res.ok) {
+      const text = await res.text();
       throw new TrackerHttpError(
-        `switchyard ${path} -> ${res.status} ${await res.text()}`,
+        `switchyard ${path} -> ${res.status} ${text}`,
         res.status,
+        errorCode(text),
       );
     }
     return res.status === 204 ? {} : res.json();
@@ -646,6 +659,14 @@ export class SwitchyardProvider implements TrackerProvider {
     await this.req(`/v1/tickets/${encodeURIComponent(key)}/transition`, {
       method: "POST",
       body: JSON.stringify({ status: to }),
+    });
+  }
+
+  async presence(key: string, report: PresenceReport, timeoutMs: number): Promise<void> {
+    await this.req(`/v1/tickets/${encodeURIComponent(key)}/presence`, {
+      method: "POST",
+      body: JSON.stringify(report),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   }
 }

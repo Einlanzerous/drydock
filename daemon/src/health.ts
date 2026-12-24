@@ -372,6 +372,10 @@ export function watchTracker(inner: TrackerProvider, watch = trackerWatch): Trac
     ...(inner.transition
       ? { transition: (k: string, to: string) => seen(inner.transition!(k, to), true) }
       : {}),
+    // NOT recorded (DRY-107). A token without `presence:write` is refused every
+    // time while everything else works, and a beat a minute that does land would
+    // clear a failing ticket list off /healthz.
+    ...(inner.presence ? { presence: inner.presence.bind(inner) } : {}),
   };
 }
 

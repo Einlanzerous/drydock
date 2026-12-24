@@ -31,6 +31,7 @@ import { createTracker, trackerInfo } from "./tracker/index.js";
 import { ticketContext } from "./tracker/context.js";
 import { TicketListCache, ticketQueryKey } from "./tracker/cache.js";
 import { createStore } from "./state/index.js";
+import { PresenceReporter } from "./presence.js";
 import { runEndHandler } from "./runs.js";
 import { SessionHistoryRecorder } from "./history.js";
 import { knownTranscripts } from "./transcripts.js";
@@ -108,6 +109,10 @@ const ticketCache = new TicketListCache(CONFIG.tracker.cache.ticketsMs, {
 // here rather than inside the session so PtySession keeps knowing nothing about
 // trackers or the filesystem.
 manager.onRunEnd(runEndHandler(tracker));
+
+// Which sessions are live on a ticket, for a tracker that keeps track (DRY-107).
+const presence = new PresenceReporter(tracker, { heartbeatMs: CONFIG.tracker.presenceHeartbeatMs });
+manager.onPresence((session) => presence.changed(session));
 
 /**
  * Worktrees whose work is finished (DRY-90).

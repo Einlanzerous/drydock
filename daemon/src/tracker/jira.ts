@@ -185,7 +185,7 @@ function componentSlug(name: string): string {
 export class JiraProvider implements TrackerProvider {
   readonly id = "jira";
   readonly name = "Jira";
-  readonly capabilities = { comment: true, transition: true };
+  readonly capabilities = { comment: true, transition: true, presence: false };
 
   private readonly baseUrl: string;
   private readonly auth: string;

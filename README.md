@@ -545,6 +545,11 @@ DRYDOCK_SWITCHYARD_URL=http://localhost:4002   # REST API base; provider adds /v
 DRYDOCK_SWITCHYARD_TOKEN=sw_…                   # sent as a Bearer token, host-side only
 ```
 
+On Switchyard, every agent session on a ticket also reports whether it is working,
+waiting or done, so the ticket shows who is on it (DRY-107). That needs a token of an
+**agent** user holding `presence:write`; without one the reports are refused, logged
+once per session, and nothing else changes.
+
 Or Jira (DRY-10) — one provider covers both Cloud and Server/Data Center:
 
 ```bash
