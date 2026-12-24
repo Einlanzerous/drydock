@@ -769,8 +769,8 @@ const server = http.createServer(async (req, res) => {
         // gate-snapshot exists to repair, reintroduced by the filter meant to
         // secure it.
         if (event.type === "gate-resolved") return write(event);
-        // An OPENING carries the tool and its input, and only its owner can
-        // answer it — see the snapshot above.
+        // An OPENING carries the tool and its input, and of the accounts
+        // only its owner can answer it — see the snapshot above.
         const session = manager.get(event.sessionId);
         if (session?.ownedBy(viewer)) write(event);
       });
@@ -779,7 +779,7 @@ const server = http.createServer(async (req, res) => {
       // poll of every session for one field.
       //
       // `visibleTo`, not `ownedBy` — the looser of the two, unlike the gate
-      // filter above. A gate is a question only its owner can answer and it
+      // filter above. Of the accounts, only its owner can answer a gate, and it
       // carries the tool's input; an exit is three fields a spectator on a
       // public run can already read off `GET /api/sessions`, and withholding it
       // would leave their pane's card marching forever for a process that has
