@@ -236,7 +236,7 @@ try {
   check("args come after the daemon's flag", flags(own.argv) === "default,auto", flags(own.argv));
   check("and that run is logged as differing", warnings(own.id).length === 1, `${warnings(own.id).length} line(s)`);
 } finally {
-  if (daemon && daemon.exitCode === null) {
+  if (daemon && daemon.exitCode === null && daemon.signalCode === null) {
     const gone = new Promise((r) => daemon!.once("exit", r));
     daemon.kill();
     await gone;
