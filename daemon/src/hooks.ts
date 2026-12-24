@@ -16,9 +16,9 @@
 // session, and no user's token is ever handed to an agent. It is deliberately
 // only good for `/hook/*` — an agent cannot use it to answer its own permission
 // gate, which is the thing it would most like to do.
+import { sessionsDir } from "./sessions-dir.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { sessionsDir } from "./sessions-dir.js";
 
 /**
  * Every tool that asks for approval in Claude Code's `default` permission mode.
