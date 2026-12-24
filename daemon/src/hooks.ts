@@ -73,14 +73,13 @@ const MCP_TOOLS = "^mcp__";
  * which is the one case that DOESN'T happen when a daemon is killed mid-gate
  * (the connection is established, so it resets — 56 — and plain --retry ignores
  * that), while `--retry-all-errors` sweeps up 28 as well. Retrying a timeout is
- * actively wrong here: an autonomous gate is SUPPOSED to outlive curl's -m 590
- * (CONFIG.autonomous.permissionTimeoutMs is an hour), so treating that as a
- * failure would POST again and raise a second gate on the daemon for one tool
+ * actively wrong here: curl only runs out after the daemon should have answered
+ * (see SUPERVISED_WAIT_S), so a POST again would raise a second gate for one tool
  * call — a duplicate on the rail that nobody can meaningfully answer.
  */
 const RETRY_CODES = "7|52|55|56";
 const RETRY_DELAY_S = 2;
-/** Gate: ~30s of absence, comfortably inside the hook's own 600s timeout. */
+/** Gate: ~30s of absence, comfortably inside the hook's own timeout. */
 const RETRY_ATTEMPTS = 15;
 /**
  * Stop: fewer, because its budget is much tighter. Claude Code kills the hook
@@ -138,20 +137,44 @@ function withRetry(
   );
 }
 
-const GATE_CURL =
-  'curl -s -m 590 -X POST "$DRYDOCK_DAEMON_URL/hook/pretooluse" ' +
-  '-H "Content-Type: application/json" -H "X-Drydock-Session: $DRYDOCK_SESSION_ID" -H "X-Drydock-Key: $DRYDOCK_SESSION_KEY" --data-binary @-';
+/**
+ * How long a gate's hook waits for an answer. It must outlast the daemon's own
+ * timeout, or the gate stays on the rail with nobody left to tell (DRY-120): an
+ * unattended run's hook used to give up after ten minutes of its hour.
+ *
+ * A day, not the gate's timeout, because the two clocks differ: the CLI counts
+ * from the first POST, while a restarted daemon starts the gate's timer again.
+ */
+const SUPERVISED_WAIT_S = 590;
+const UNATTENDED_WAIT_S = Math.max(
+  24 * 60 * 60,
+  Math.ceil(CONFIG.autonomous.permissionTimeoutMs / 1000) + 60 * 60,
+);
 
-const gate = {
-  matcher: GATED_TOOLS,
+/**
+ * A hook that asks the daemon and prints its answer.
+ *
+ * X-Drydock-Outlasts-Gate is how the daemon tells this hook from the ten-minute
+ * one that agents started before DRY-120 still run: when this one goes away the
+ * CLI gave up on it, and when that one does it had merely run out.
+ */
+const gateHook = (matcher: string, route: string, seconds: number) => ({
+  matcher,
   hooks: [
     {
       type: "command",
-      timeout: 600,
-      command: withRetry(GATE_CURL, { body: true }),
+      timeout: seconds + 10,
+      command: withRetry(
+        `curl -s -m ${seconds} -X POST "$DRYDOCK_DAEMON_URL/hook/${route}" ` +
+          '-H "Content-Type: application/json" -H "X-Drydock-Session: $DRYDOCK_SESSION_ID" -H "X-Drydock-Key: $DRYDOCK_SESSION_KEY" ' +
+          '-H "X-Drydock-Outlasts-Gate: 1" --data-binary @-',
+        { body: true },
+      ),
     },
   ],
-};
+});
+
+const gate = (seconds: number) => gateHook(GATED_TOOLS, "pretooluse", seconds);
 
 // Report-only (DRY-49): tells the daemon what the agent is doing so the rail
 // card can say "reading src/foo.ts" instead of showing a bare clock. It NEVER
@@ -178,26 +201,6 @@ const report = {
 // terminal kills the hook; a "Yes" does not, so PostToolUse is how the daemon
 // hears about that one.
 
-/**
- * The daemon reads this hook's connection closing as "the CLI gave up on it", so
- * on an unattended run the hook must never run out first. Matching the gate's
- * timeout is not enough: the CLI counts from the first POST, while a restarted
- * daemon starts the gate's timer again.
- */
-const mcpGate = (seconds: number) => ({
-  matcher: MCP_TOOLS,
-  hooks: [
-    {
-      type: "command",
-      timeout: seconds + 10,
-      command: withRetry(
-        GATE_CURL.replace("/hook/pretooluse", "/hook/permissionrequest").replace("-m 590", `-m ${seconds}`),
-        { body: true },
-      ),
-    },
-  ],
-});
-
 // `report`'s command, at another route.
 const mcpDone = {
   matcher: MCP_TOOLS,
@@ -205,15 +208,10 @@ const mcpDone = {
 };
 
 const mcpHooks = (gateSeconds: number) => ({
-  PermissionRequest: [mcpGate(gateSeconds)],
+  PermissionRequest: [gateHook(MCP_TOOLS, "permissionrequest", gateSeconds)],
   PostToolUse: [mcpDone],
   PostToolUseFailure: [mcpDone],
 });
-
-const supervisedMcp = mcpHooks(590);
-const autonomousMcp = mcpHooks(
-  Math.max(24 * 60 * 60, Math.ceil(CONFIG.autonomous.permissionTimeoutMs / 1000) + 60 * 60),
-);
 
 // An entry of its own rather than more names on `report`'s matcher: a `.` or
 // `*` anywhere turns the whole matcher into an unanchored regex, under which
@@ -318,9 +316,19 @@ export const CLAUDE_SETTINGS_PATH_AUTONOMOUS = path.join(
 
 writeSettings(
   CLAUDE_SETTINGS_PATH,
-  JSON.stringify({ hooks: { PreToolUse: [gate], ...supervisedMcp, ...common } }, null, 2),
+  JSON.stringify({ hooks: { PreToolUse: [gate(SUPERVISED_WAIT_S)], ...mcpHooks(SUPERVISED_WAIT_S), ...common } }, null, 2),
 );
 writeSettings(
   CLAUDE_SETTINGS_PATH_AUTONOMOUS,
-  JSON.stringify({ hooks: { PreToolUse: [gate, report, mcpReport], ...autonomousMcp, ...common } }, null, 2),
+  JSON.stringify(
+    {
+      hooks: {
+        PreToolUse: [gate(UNATTENDED_WAIT_S), report, mcpReport],
+        ...mcpHooks(UNATTENDED_WAIT_S),
+        ...common,
+      },
+    },
+    null,
+    2,
+  ),
 );

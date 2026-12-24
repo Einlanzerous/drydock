@@ -406,6 +406,30 @@ function send(res: http.ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
+/**
+ * Raise a gate for a hook that is waiting on this response, and close it if the
+ * hook goes away first (DRY-113, DRY-120): the question was rejected in the
+ * terminal, or the turn was interrupted. A gate left up after that takes an
+ * answer, says 200, and tells nobody.
+ */
+function askUntilClosed(
+  session: PtySession,
+  res: http.ServerResponse,
+  tool: string,
+  input: unknown,
+  toolUseId: unknown,
+  /** The hook may only have run out, so its closing doesn't say anybody was there. */
+  ranOut = false,
+): ReturnType<PtySession["requestPermission"]> {
+  let requestId: string | undefined;
+  res.on("close", () => {
+    if (!res.writableFinished && requestId) session.abandonGate(requestId, ranOut);
+  });
+  return session.requestPermission(tool, input, toolUseId, (id) => {
+    requestId = id;
+  });
+}
+
 async function readJson(req: http.IncomingMessage): Promise<any> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -1686,11 +1710,11 @@ const server = http.createServer(async (req, res) => {
           },
         });
       }
-      const outcome = await session.requestPermission(
-        tool,
-        body.tool_input ?? {},
-        body.tool_use_id,
-      );
+      // Without the header, the ten-minute hook of an agent started before
+      // DRY-120, which an unattended gate outlives. Only this route ever had one:
+      // the PermissionRequest hook has waited a day since it was added.
+      const ranOut = session.isAutonomous && !req.headers["x-drydock-outlasts-gate"];
+      const outcome = await askUntilClosed(session, res, tool, body.tool_input ?? {}, body.tool_use_id, ranOut);
       if (outcome.decision === "timeout") {
         return send(res, 200, {}); // defer to the CLI's own prompt
       }
@@ -1740,15 +1764,7 @@ const server = http.createServer(async (req, res) => {
       // the tool runs whatever we say; here, under `dontAsk`, the CLI is about to
       // refuse, and an allow would grant what the user's mode withholds.
       if (body.permission_mode === "dontAsk") return send(res, 200, {});
-      // Closed before we answered: the CLI killed the hook because the question
-      // was rejected in the terminal, or the turn was interrupted.
-      let requestId: string | undefined;
-      res.on("close", () => {
-        if (!res.writableFinished && requestId) session.abandonGate(requestId);
-      });
-      const outcome = await session.requestPermission(tool, input, undefined, (id) => {
-        requestId = id;
-      });
+      const outcome = await askUntilClosed(session, res, tool, input, undefined);
       if (outcome.decision === "timeout") {
         return send(res, 200, {}); // the CLI's own dialog is still up
       }

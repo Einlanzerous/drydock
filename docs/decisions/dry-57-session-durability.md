@@ -31,8 +31,8 @@ The traps, all found the hard way:
 5. **`--retry-connrefused` does not cover a held gate.** That connection is
    established, so a killed daemon RESETS it (curl exit 56), which plain
    `--retry` ignores. `--retry-all-errors` does cover it and also retries the
-   `-m 590` timeout — which an autonomous gate is *supposed* to outlive, so it
-   would raise a second gate for one tool call. Hence the hand-rolled loop over
+   hook's own timeout, which would raise a second gate for one tool call. (That
+   timeout was once shorter than an unattended gate; see DRY-120.) Hence the hand-rolled loop over
    7|52|55|56 in hooks.ts. Test it with a server that accepts, holds, then
    closes with SO_LINGER 0.
 6. **Buffer the hook body before retrying.** `--data-binary @-` reads stdin, and

@@ -1545,11 +1545,20 @@ export class PtySession {
     const callId = this.noteToolCall(tool, input, toolUseId, "waiting");
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        this.pending.delete(requestId);
+        // Already closed, and only the deadline was kept (see abandonGate).
+        if (!this.pending.delete(requestId)) {
+          if (this.autonomous && this.running) this.failUnanswered(tool);
+          return;
+        }
         if (this.autonomous) {
           // Drydock itself answers deny here, so the row says so.
           this.settleTool(callId, "denied", "timeout");
-          return this.failUnanswered(requestId, tool, resolve);
+          const reason = this.failUnanswered(tool);
+          this.announceGate(
+            { type: "permission-resolved", requestId, decision: "deny" },
+            { type: "gate-resolved", sessionId: this.id, requestId, decision: "deny" },
+          );
+          return resolve({ decision: "deny", reason });
         }
         // Handed back to the CLI's own prompt, where the answer is never heard.
         this.settleTool(callId, "unanswered");
@@ -1573,11 +1582,16 @@ export class PtySession {
   /**
    * Close a gate that was settled somewhere the daemon can't see (DRY-113).
    * Nothing is decided here: the row says unanswered and no run is failed.
+   *
+   * `keepDeadline` is for an agent whose hook ran out before its gate did
+   * (DRY-120). Nobody can answer that gate from here any more, so it closes, but
+   * the CLI is now asking in a terminal that nobody may be watching, and only
+   * the timeout ends such a run.
    */
-  abandonGate(requestId: string): void {
+  abandonGate(requestId: string, keepDeadline = false): void {
     const gate = this.pending.get(requestId);
     if (!gate) return;
-    clearTimeout(gate.timer);
+    if (!keepDeadline) clearTimeout(gate.timer);
     this.pending.delete(requestId);
     this.settleTool(gate.callId, "unanswered");
     this.announceGate(
@@ -1604,7 +1618,7 @@ export class PtySession {
     }
   }
 
-  /** Supervised gates stay under the CLI's hook timeout; autonomous ones don't. */
+  /** How long a gate waits. Its hook has to wait longer (`SUPERVISED_WAIT_S`, hooks.ts). */
   private permissionTimeoutMs(): number {
     return this.autonomous
       ? CONFIG.autonomous.permissionTimeoutMs
@@ -1623,16 +1637,13 @@ export class PtySession {
    * a reason naming the timeout, a failed terminal state, and — via the
    * run-end subscribers — a handoff document and a tracker comment.
    *
-   * The kill is deferred by a beat so the hook's response actually reaches the
-   * CLI first: the denial reason is written into the transcript that the
-   * handoff document is made of, which is the difference between "the run
-   * failed" and "the run failed, and here is the sentence explaining why".
+   * Returns that reason, for the caller to answer the hook with. The kill is
+   * deferred by a beat so the response actually reaches the CLI first: the
+   * denial reason is written into the transcript that the handoff document is
+   * made of, which is the difference between "the run failed" and "the run
+   * failed, and here is the sentence explaining why".
    */
-  private failUnanswered(
-    requestId: string,
-    tool: string,
-    resolve: (outcome: PermissionOutcome) => void,
-  ): void {
+  private failUnanswered(tool: string): string {
     // Minutes normally, seconds when the timeout is short — a test harness (or
     // a deliberately impatient host) that sets 25s must not have its runs
     // report "unanswered for 0m", which reads as a bug in the timeout itself.
@@ -1648,13 +1659,9 @@ export class PtySession {
       ticket: this.ticket,
       held,
     });
-    this.announceGate(
-      { type: "permission-resolved", requestId, decision: "deny" },
-      { type: "gate-resolved", sessionId: this.id, requestId, decision: "deny" },
-    );
-    resolve({ decision: "deny", reason });
     const grace = setTimeout(() => this.kill(), 2_000);
     grace.unref?.();
+    return reason;
   }
 
   resolvePermission(requestId: string, decision: PermissionDecision, reason?: string): boolean {

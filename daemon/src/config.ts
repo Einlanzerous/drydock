@@ -579,8 +579,8 @@ export const CONFIG = {
 
   /**
    * How long the daemon holds a PreToolUse hook request open waiting for a
-   * human decision before giving up. Claude Code's own hook timeout (default
-   * ~600s) is the hard ceiling; we stay under it so we resolve first and the
+   * human decision before giving up. A supervised session's hook lives 590s
+   * (hooks.ts) and that is the hard ceiling; we stay under it so we resolve first and the
    * CLI never silently falls back to its TUI prompt.
    */
   permissionTimeoutMs: Number(process.env.DRYDOCK_PERMISSION_TIMEOUT_MS ?? 300_000),
@@ -617,13 +617,11 @@ export const CONFIG = {
      * length of a coffee, and the point of the rail is that a gate can wait
      * out a meeting.
      *
-     * This deliberately EXCEEDS Claude Code's own hook timeout (~600s), which
-     * inverts the rule the supervised path lives by. That's safe only because
-     * the autonomous timeout never resolves `"timeout"` — it denies with a
-     * reason (see session.ts). The CLI's fallback is a TUI prompt inside a PTY
-     * no human is watching, which is the exact wedge this ticket exists to
-     * remove; if the hook gives up first, the run is already over and the deny
-     * lands on a request nobody is waiting for.
+     * The unattended hook is written to outlast this whatever it is set to
+     * (DRY-120, hooks.ts), so the daemon answers first here too. It never
+     * resolves `"timeout"` as the supervised path does — it denies with a
+     * reason (see session.ts), because the CLI's fallback is a TUI prompt
+     * inside a PTY no human is watching.
      */
     permissionTimeoutMs: num(process.env.DRYDOCK_AUTONOMOUS_PERMISSION_TIMEOUT_MS, 3_600_000),
     /**
