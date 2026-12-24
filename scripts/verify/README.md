@@ -3028,6 +3028,40 @@ passed as `DAEMON_ROOT`, with `STUB_ONLY=1`:
 | a new directory at each boot | 2 |
 | a failed write is thrown | 2 |
 
+## gate-lifetime.mts (DRY-120)
+
+An unattended run's gate can be answered for as long as it is shown. Runs the
+daemon's own hook commands with every limit divided by 300, so ten minutes is two
+seconds, and checks what the hook prints. Starts its own daemons on :4530
+(`PORT`) and, for the long part, :4531 (`LONG_PORT`). About 80 seconds.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/gate-lifetime.mts)
+(cd daemon && LONG=only node --import tsx ../scripts/verify/gate-lifetime.mts)
+```
+
+`LONG=only` drives a real `claude` (haiku, one short turn) and approves its gate
+after **eleven real minutes**, because only the CLI can show that it lets a hook
+wait that long. `REAL_CWD` as above.
+
+**20 passed**, and **5** for the long part.
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT` against a checkout from before it (`68be562`, set up as for
+DRY-113): **9 passed, 11 failed**, and **4 passed, 1 failed** for the long part, where
+the approval is accepted and the command never runs.
+One mutation at a time:
+
+| mutation | fails |
+|---|---|
+| the unattended hook waits as long as the supervised one | 4 |
+| a closed connection is ignored | 8 |
+| the deadline goes when an old hook runs out | 2 |
+| the new hook is taken for an old one | 1 |
+| the kept deadline ignores a take-over | 1 |
+| the kept deadline ignores that the run has ended | 1 |
+
 ## A token that can only watch (DRY-106)
 
 `read-token.mts` runs its own daemons, in each auth mode and on both state tiers,
