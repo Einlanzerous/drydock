@@ -2931,3 +2931,13 @@ already trusts, and it defaults to this checkout. Without `BASE_ROOT`, sections
 
 `DAEMON_ROOT=/tmp/d114-base BASE_ROOT=/tmp/d114-base`: **16 passed, 7 failed**. The files are rewritten or in the
 wrong place; the gates still work, as they must on both sides of the change.
+
+One mutation at a time to where `hooks.ts` puts the files, in a copy of `daemon/`
+passed as `DAEMON_ROOT`, with `STUB_ONLY=1`:
+
+| mutation | fails |
+|---|---|
+| one directory shared by every port | 4 |
+| directly in the sessions dir | 3 |
+| the unattended file is renamed | 2 |
+| a new directory at each boot | 2 |
