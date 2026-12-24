@@ -124,6 +124,16 @@ function writeHandoff(session: PtySession, reason: RunEndReason, at: number): st
 }
 
 /**
+ * The shell's address for one session (DRY-108); shell/src/lib/sessionLink.ts
+ * reads it. String work rather than `new URL`, which throws on a bare host name,
+ * and this runs inside a PTY exit handler. A path or trailing slash on the
+ * configured URL is kept; a fragment of its own is replaced.
+ */
+function sessionUrl(shellUrl: string, id: string): string {
+  return `${shellUrl.split("#")[0]}#session=${encodeURIComponent(id)}`;
+}
+
+/**
  * The tracker comment. PLAIN TEXT on purpose.
  *
  * It has to read correctly on both providers this daemon supports, and Jira is
@@ -143,7 +153,9 @@ function commentBody(session: PtySession, reason: RunEndReason, at: number, hand
   if (info.worktree) lines.push(`Worktree: ${info.worktree} (branch ${info.branch})`);
   if (info.failure?.lastLine) lines.push(`Last output: ${info.failure.lastLine}`);
   // Only when the host was told where the shell lives. See CONFIG.autonomous.
-  if (CONFIG.autonomous.shellUrl) lines.push(`Drydock: ${CONFIG.autonomous.shellUrl}`);
+  if (CONFIG.autonomous.shellUrl) {
+    lines.push(`Drydock: ${sessionUrl(CONFIG.autonomous.shellUrl, info.id)}`);
+  }
   if (reason === "failed") {
     lines.push("", "Nobody was watching when this stopped — please pick it up from the handoff above.");
   }
