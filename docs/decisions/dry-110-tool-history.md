@@ -46,8 +46,9 @@ token's access to this route is DRY-106.
 1. **`activity` is not safe to widen on the strength of this.** It is still the
    first 80 characters of a Bash command and a WebFetch URL whole, on
    `SessionInfo`, for anyone who may see the session.
-2. **A throwaway daemon rewrites the CLI settings files in `os.tmpdir()`**, which
-   the live daemons share. The harness gives its daemons their own `TMPDIR`.
+2. **Before DRY-114 a throwaway daemon rewrote the CLI settings files in
+   `os.tmpdir()`**, which the live daemons shared. The harness still gives its
+   daemons their own `TMPDIR`, for the older builds it runs.
 3. **A rollback leaves `<id>.tools` behind**: an older `forget()` doesn't know it.
 
 ## Verify

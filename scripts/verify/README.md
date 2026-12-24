@@ -2990,6 +2990,44 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`, with
 | `callFinished` ignores `tool_use_id` | 1 |
 | `callFinished` ignores the input | 1 |
 
+## hook-settings.mts (DRY-114)
+
+Each daemon has its own `--settings` files, and an agent keeps its hooks across a
+second daemon, a restart, an upgrade and a rollback. Starts its own daemons on
+:4521 and :4522 (`PORT` / `OTHER_PORT`), both with one private `TMPDIR`.
+
+`BASE_ROOT` is a checkout from before the change:
+
+```sh
+mkdir /tmp/d114-base && git archive 5129e90 daemon | tar -x -C /tmp/d114-base
+ln -s "$PWD/node_modules" /tmp/d114-base/node_modules
+ln -s "$PWD/daemon/node_modules" /tmp/d114-base/daemon/node_modules
+(cd daemon && BASE_ROOT=/tmp/d114-base node --import tsx ../scripts/verify/hook-settings.mts)
+```
+
+Section 6 drives a real `claude` (haiku, three short turns) from the old daemon
+into the new one; `STUB_ONLY=1` skips it. `REAL_CWD` must be a directory the CLI
+already trusts, and it defaults to this checkout. Without `BASE_ROOT`, sections
+4 to 6 SKIP.
+
+**25 passed** is the full run.
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT=/tmp/d114-base BASE_ROOT=/tmp/d114-base`: **18 passed, 7 failed**. The files are rewritten or in the
+wrong place; the gates still work, as they must on both sides of the change.
+
+One mutation at a time to where `hooks.ts` puts the files, in a copy of `daemon/`
+passed as `DAEMON_ROOT`, with `STUB_ONLY=1`:
+
+| mutation | fails |
+|---|---|
+| one directory shared by every port | 4 |
+| directly in the sessions dir | 3 |
+| the unattended file is renamed | 2 |
+| a new directory at each boot | 2 |
+| a failed write is thrown | 2 |
+
 ## A token that can only watch (DRY-106)
 
 `read-token.mts` runs its own daemons, in each auth mode and on both state tiers,
