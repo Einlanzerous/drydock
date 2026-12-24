@@ -16,9 +16,9 @@
 // session, and no user's token is ever handed to an agent. It is deliberately
 // only good for `/hook/*` — an agent cannot use it to answer its own permission
 // gate, which is the thing it would most like to do.
-import * as os from "node:os";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { sessionsDir } from "./sessions-dir.js";
 
 /**
  * Every tool that asks for approval in Claude Code's `default` permission mode.
@@ -203,8 +203,26 @@ const common = {
   ],
 };
 
+/**
+ * Where the two files live: a directory of this daemon's own (DRY-114).
+ *
+ * They were in `os.tmpdir()` under names every daemon on the host shares, so the
+ * last one to start decided which hooks the others' new agents got. The
+ * sessions dir is already per-port, and a restart finds the same paths again.
+ *
+ * A subdirectory, because every daemon reads each `*.json` in the sessions dir
+ * as a session. The file NAMES are unchanged because they are compared:
+ * `toolCoverage` (session.ts) knows an unattended run by the basename, including
+ * one started from the old location.
+ *
+ * Nothing here removes the old files: agents started from them are still
+ * running, and a daemon that has not upgraded still writes them.
+ */
+const SETTINGS_DIR = path.resolve(sessionsDir(), "hooks");
+fs.mkdirSync(SETTINGS_DIR, { recursive: true, mode: 0o700 });
+
 /** Path passed to `claude --settings` for an ordinary supervised session. */
-export const CLAUDE_SETTINGS_PATH = path.join(os.tmpdir(), "drydock-claude-settings.json");
+export const CLAUDE_SETTINGS_PATH = path.join(SETTINGS_DIR, "drydock-claude-settings.json");
 
 /**
  * Same, plus the activity reporting hook, for autonomous runs.
@@ -216,7 +234,7 @@ export const CLAUDE_SETTINGS_PATH = path.join(os.tmpdir(), "drydock-claude-setti
  * caption nothing displays.
  */
 export const CLAUDE_SETTINGS_PATH_AUTONOMOUS = path.join(
-  os.tmpdir(),
+  SETTINGS_DIR,
   "drydock-claude-settings-autonomous.json",
 );
 

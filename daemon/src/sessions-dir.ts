@@ -9,6 +9,7 @@
 //   <id>.scrollback    the ring buffer, flushed once on exit
 //   <id>.log           the supervisor's own stdio
 //   <id>.tools         recent tool calls and the model (DRY-110; never input)
+//   hooks/             the `--settings` files its agents start with (DRY-114)
 //
 // WHY A DIRECTORY AND NOT THE STATE STORE. It has to be readable at boot with
 // no database — that's the default install, and DRY-28's `PostgresStore`

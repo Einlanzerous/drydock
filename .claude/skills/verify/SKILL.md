@@ -25,6 +25,14 @@ VITE_DAEMON_URL=http://127.0.0.1:4399 bunx vite --port 5399 --strictPort &   # r
 curl -s localhost:4399/healthz         # {status:"ok", ok:true, sessions:N} → ready
 ```
 
+**A build from before DRY-114 also needs a private `TMPDIR`.** It writes the
+hook settings files that agents start with into the system temp folder, under
+names prod and dev share, so a throwaway changes the hooks their new agents get.
+If `daemon/src/hooks.ts` still says `os.tmpdir()` (an older branch, a baseline
+checkout, a `DAEMON_ROOT`), `mkdir $VERIFY_DIR/tmp` and start that daemon with
+`TMPDIR=$VERIFY_DIR/tmp`. Never delete or edit the shared files: live agents
+were started from them.
+
 The sessions dir is per-port on purpose: a throwaway daemon sharing the dev
 daemon's would adopt its live agents and reparent them to a process you are
 about to Ctrl-C. Step 0 above sets a unique `DRYDOCK_SESSIONS_DIR` for yours.
@@ -43,6 +51,7 @@ at a time:
 env $(env | grep -o '^DRYDOCK_[A-Z_0-9]*' | sed 's/^/-u /' | tr '\n' ' ') \
   DRYDOCK_PORT=4399 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
   DRYDOCK_SESSIONS_DIR=${VERIFY_DIR:?run step 0 first}/sessions/ DRYDOCK_STATE_FILE=$VERIFY_DIR/s.json \
+  TMPDIR=$(mkdir -p $VERIFY_DIR/tmp && echo $VERIFY_DIR/tmp) \
   node --import tsx src/index.ts
 ```
 

@@ -2904,3 +2904,30 @@ never commit during the sweep.
 The route mutation has to keep answering for an unknown id
 (`manager.get(id) ?? sessionFor(…)`): a bare `manager.get` hangs the request and
 stops the run early, which looks caught and measures nothing.
+
+## hook-settings.mts (DRY-114)
+
+Each daemon has its own `--settings` files, and an agent keeps its hooks across a
+second daemon, a restart, an upgrade and a rollback. Starts its own daemons on
+:4521 and :4522 (`PORT` / `OTHER_PORT`), both with one private `TMPDIR`.
+
+`BASE_ROOT` is a checkout from before the change:
+
+```sh
+mkdir /tmp/d114-base && git archive 5129e90 daemon | tar -x -C /tmp/d114-base
+ln -s "$PWD/node_modules" /tmp/d114-base/node_modules
+ln -s "$PWD/daemon/node_modules" /tmp/d114-base/daemon/node_modules
+(cd daemon && BASE_ROOT=/tmp/d114-base node --import tsx ../scripts/verify/hook-settings.mts)
+```
+
+Section 5 drives a real `claude` (haiku, three short turns) from the old daemon
+into the new one; `STUB_ONLY=1` skips it. `REAL_CWD` must be a directory the CLI
+already trusts, and it defaults to this checkout. Without `BASE_ROOT`, sections
+3 to 5 SKIP.
+
+**23 passed** is the full run.
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT=/tmp/d114-base BASE_ROOT=/tmp/d114-base`: **16 passed, 7 failed**. The files are rewritten or in the
+wrong place; the gates still work, as they must on both sides of the change.

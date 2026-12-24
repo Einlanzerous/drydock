@@ -91,8 +91,8 @@ function env(port: number, sessions: string, extra: Record<string, string>): Nod
   return {
     ...clean,
     PATH: `${VERIFY}/bin:${process.env.PATH}`,
-    // The daemon writes the CLI's settings files into os.tmpdir(), which every
-    // daemon on this host shares. A throwaway must not rewrite prod's.
+    // A daemon from before DRY-114 (DAEMON_ROOT, BASE_ROOT) writes the CLI's
+    // settings files into os.tmpdir(), which every daemon on this host shares.
     TMPDIR: `${VERIFY}/tmp`,
     DRYDOCK_PORT: String(port),
     DRYDOCK_HOST: "127.0.0.1",
@@ -572,7 +572,9 @@ async function main(): Promise<void> {
     await post(`${api()}/hook/stop`, { model: "claude-sonnet-5-6" }, hookHeaders(id));
     check("Stop updates it", (await info(id)).model === "claude-sonnet-5-6", (await info(id)).model);
     check("a shell has none", !("model" in (await info(shell))));
-    const settings = fs.readFileSync(`${VERIFY}/tmp/drydock-claude-settings.json`, "utf8");
+    // The file this session was started with, wherever the daemon keeps it.
+    const { args } = (JSON.parse(fs.readFileSync(`${SESSIONS}${id}.json`, "utf8")) as { exec: { args: string[] } }).exec;
+    const settings = fs.readFileSync(args[args.indexOf("--settings") + 1], "utf8");
     const stopCmd = (JSON.parse(settings) as { hooks: { Stop: { hooks: { command: string }[] }[] } }).hooks
       .Stop[0].hooks[0].command;
     check("the Stop hook sends its payload", stopCmd.includes("--data-binary @-") && stopCmd.startsWith("body=$(cat)"));
