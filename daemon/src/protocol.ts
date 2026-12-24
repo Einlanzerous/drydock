@@ -274,7 +274,9 @@ export type PermissionMode =
 /**
  * Who can see a session once more than one person can sign in (DRY-27).
  *
- * `private` is the default: yours, and nobody else lists it or attaches to it.
+ * `private` is the default: yours, and no other account lists it or attaches to
+ * it. It is about accounts only: a read token sees a ticketed run either way
+ * (DRY-106).
  * `public` is the deliberate opposite — a run started where everyone can watch
  * it, which is the point of pushing work at a shared daemon rather than running
  * it on your own laptop.
@@ -385,8 +387,9 @@ export interface SessionInfo {
  *
  * Every field is listed and filled in by hand, so adding one to `SessionInfo`
  * sends nothing here until somebody decides it should. Left out on purpose:
- * `args` and `cwd`, `handoff` (a host path), and the owner's account id and
- * `visibility`, which mean nothing to a caller that is not an account.
+ * `args`, `cwd` and `handoff`, and the owner's account id and `visibility`, which
+ * mean nothing to a caller that is not an account. That does not keep host paths
+ * from it: `worktree` is sent, and where a run has one it is also its cwd.
  */
 export interface ReaderSessionInfo
   extends Pick<

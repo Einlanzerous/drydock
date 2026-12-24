@@ -1673,6 +1673,17 @@ function openTicket(t: Ticket) {
   leaveLink(); // the panel would open underneath the view
   selectedTicket.value = t;
   ticketZ.value = wm.allocZ(); // land it on top of the current windows
+  void refreshWatchers();
+}
+
+/**
+ * Asked again on every open, unlike the rest of the config (DRY-106): a token
+ * can be issued with no restart, and this desk may have been open for weeks. A
+ * failed read keeps the names it had.
+ */
+async function refreshWatchers(): Promise<void> {
+  const config = await fetchConfig();
+  if (config?.watchers) watchers.value = config.watchers;
 }
 
 // "Spawn Agent" from the ticket detail (DRY-36: the single ticket-spawn path):
@@ -2137,7 +2148,6 @@ async function startDesk() {
     // Absent on a daemon older than DRY-99; `pickAgentPrompt` then falls back to
     // the ordinary prompt for every ticket, which is what that daemon expects.
     if (c?.desk?.agentPrompts) agentPrompts.value = c.desk.agentPrompts;
-    if (c?.watchers) watchers.value = c.watchers;
   });
   await runTicketPull();
   // Restore the saved arrangement before the first poll. reconcile() then keeps

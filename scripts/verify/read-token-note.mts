@@ -86,10 +86,12 @@ try {
         expiresAt: null,
       },
     ]);
-    await page.reload();
-    await page.waitForSelector(".topbar");
-    await openPanel(page);
-    check("with one, the panel names who can watch", (await note(page)) === NOTE, String(await note(page)));
+    // No reload: the token is issued while the desk is open, as it would be.
+    await page.click(".panel .cancel");
+    await page.locator(".row:not(.epic)").filter({ hasText: TICKET }).first().click();
+    await page.waitForSelector("button.send", { timeout: 8000 });
+    await sleep(500);
+    check("with one, the panel names who can watch in a tab already open", (await note(page)) === NOTE, String(await note(page)));
 
     const shared = page.locator(".panel label.autotoggle", { hasText: "Shared" });
     if (mode === "multi") {
