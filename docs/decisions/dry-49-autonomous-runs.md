@@ -37,9 +37,9 @@ A Bash-only probe cannot catch the worst failure this feature has: any tool the
 `PreToolUse` matcher misses gets Claude Code's own TUI prompt drawn inside a PTY
 with no window — no gate, no `pendingPermissions`, no timeout, no handoff, and a
 card that reads "writing foo.ts" with the hairline marching forever. `hooks.ts`
-gates every tool that prompts in `default` mode (`GATED_TOOLS`); if that list
-ever drifts from Claude Code's, this is how it will present. It shipped that way
-once and a Bash-only test passed cleanly over it.
+gates the tools that always prompt in `default` mode (`GATED_TOOLS`), and since
+DRY-119 any other one when it does; if a prompt ever escapes both, this is how it
+will present. It shipped that way once and a Bash-only test passed cleanly over it.
 
 The traps, all of them found the hard way:
 

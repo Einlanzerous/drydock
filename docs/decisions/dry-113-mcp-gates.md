@@ -9,7 +9,8 @@ Claude Code 2.1.345: an unattended run in `manual` mode sat at the CLI's own
 PreToolUse fires whether or not a call would prompt, and nothing in its payload
 says which. `PermissionRequest` runs only when the CLI is about to ask, so the
 allow rules stay the CLI's business and Drydock never asks about a call they
-cover. Its matcher is `^mcp__`, disjoint from the PreToolUse gate's.
+cover. Its matcher was `^mcp__`, and since DRY-119 is every tool the PreToolUse
+gate leaves out.
 
 Measured on 2.1.345, and everything below follows from it:
 
@@ -45,7 +46,9 @@ A gate settled this way is recorded `unanswered`: Drydock decided nothing.
   answers it.
 - A tool still running after someone answered "Yes" keeps its card until it
   finishes. If that outlasts the unattended timeout, the run is failed.
-- Other tools that prompt and are not in `GATED_TOOLS` still go to the terminal.
+- A multiple-choice question still goes to the terminal (DRY-122).
+- So does a `Bash` call, or any other in `GATED_TOOLS`, that matches an `ask` rule:
+  the CLI asks again after Drydock's approval (DRY-123).
 
 ## Verify
 

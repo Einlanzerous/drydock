@@ -1,4 +1,5 @@
-// DRY-113: an MCP tool call that would prompt raises a Drydock gate.
+// DRY-113, DRY-119: a call that would prompt raises a Drydock gate, whether it is
+// an MCP tool or a built-in one the PreToolUse gate leaves out.
 //
 // Two tiers. The first starts a daemon with a `claude` that does nothing and
 // RUNS THE HOOK COMMANDS from the settings file that daemon wrote, so the wiring
@@ -243,8 +244,13 @@ function fire(id: string, event: string, tool: string, input: unknown, extra: ob
   return { process: child, done };
 }
 
-const decision = (out: Record<string, unknown>): { behavior?: string; message?: string } =>
-  (out.hookSpecificOutput as { decision?: { behavior?: string; message?: string } } | undefined)?.decision ?? {};
+interface Decision {
+  behavior?: string;
+  message?: string;
+  updatedInput?: unknown;
+}
+const decision = (out: Record<string, unknown>): Decision =>
+  (out.hookSpecificOutput as { decision?: Decision } | undefined)?.decision ?? {};
 
 /** A report hook, then the permission hook: the order the CLI runs them in. */
 async function ask(id: string, note: string, extra: object = {}): Promise<Running> {
@@ -407,8 +413,76 @@ async function stubTier(): Promise<void> {
     await held.done;
   }
 
+  console.log("\n4. the other tools that prompt");
+  for (const autonomous of [false, true]) {
+    const id = await spawn({ autonomous });
+    const { hooks } = settingsOf(id);
+    const hits = (event: string, tool: string): number => (hooks[event] ?? []).filter((e) => matches(e.matcher, tool)).length;
+    const wrong = (tools: string[], want: number): string =>
+      tools
+        .flatMap((tool) => ["PermissionRequest", "PostToolUse", "PostToolUseFailure"].map((event) => [event, tool]))
+        .filter(([event, tool]) => hits(event, tool) !== want)
+        .map((pair) => pair.join(":"))
+        .join(" ");
+    const kind = autonomous ? "an unattended run" : "a supervised session";
+    const others = ["WebSearch", "Read", "Glob", "Skill", "ExitPlanMode", "TaskCreate", "BashOutput", TOOL];
+    check(`${kind} asks once about each of them`, wrong(others, 1) === "", wrong(others, 1));
+    const gated = ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch"];
+    check("and not again about one the first gate has", wrong(gated, 0) === "" && gated.every((t) => hits("PreToolUse", t) === 1), wrong(gated, 0));
+    check("nor about a question a gate can't answer", wrong(["AskUserQuestion"], 0) === "");
+    await kill(id);
+  }
+  {
+    const id = await spawn();
+    const window = attach(id);
+    await window.ready;
+
+    const search = fire(id, "PermissionRequest", "WebSearch", { query: "a" });
+    await opens(id);
+    await window.answer(id, "allow");
+    const plain = decision(await search.done);
+    check("approving a search is a plain allow", plain.behavior === "allow" && !("updatedInput" in plain), JSON.stringify(plain));
+
+    window.seen.requestId = "";
+    const input = { plan: "# Do it", planFilePath: "/nowhere.md" };
+    const plan = fire(id, "PermissionRequest", "ExitPlanMode", input, { permission_mode: "plan" });
+    await opens(id);
+    await window.answer(id, "allow");
+    const approved = decision(await plan.done);
+    check(
+      "approving a plan hands it back, or the CLI ignores the answer",
+      approved.behavior === "allow" && JSON.stringify(approved.updatedInput) === JSON.stringify(input),
+      JSON.stringify(approved),
+    );
+
+    const answered = fire(id, "PermissionRequest", "ExitPlanMode", input);
+    const raised = await opens(id);
+    await fire(id, "PostToolUse", "ExitPlanMode", {}).done;
+    check("a plan finishing with an empty input closes its gate", raised === true && (await closes(id, 1_500)) === true);
+    await answered.done;
+
+    const read = fire(id, "PermissionRequest", "Read", { file_path: "/etc/hostname" });
+    await opens(id);
+    await fire(id, "PostToolUse", "Read", {}).done;
+    check("another tool still needs its input to match", (await gates(id)) === 1);
+    await read.done;
+    window.close();
+    await kill(id);
+  }
+  {
+    const id = await spawn({ autonomous: true });
+    await fire(id, "PreToolUse", "WebSearch", { query: "b" }, { tool_use_id: "toolu_search" }).done;
+    const held = fire(id, "PermissionRequest", "WebSearch", { query: "b" });
+    await opens(id);
+    const list = await rows(id);
+    check("an unattended search is one row, waiting", list.length === 1 && list[0].id === "toolu_search" && list[0].state === "waiting", JSON.stringify(list));
+    check("unanswered, it is denied", decision(await held.done).behavior === "deny");
+    const failed = await until(async () => (await info(id))?.failure);
+    check("and the run fails, naming it", failed?.reason.includes("WebSearch") === true, failed?.reason);
+  }
+
   await stop(daemon);
-  console.log("\n4. the hook outlasts any unattended gate");
+  console.log("\n5. the hook outlasts any unattended gate");
   {
     // A short timeout: the lifetime must not shrink with it.
     daemon = await start(true, GATE_MS);
@@ -441,7 +515,7 @@ const asked = (output: string): boolean => /Do\s*you\s*want/.test(output.replace
 async function realTier(): Promise<void> {
   const daemon = await start(false, REAL_GATE_MS);
 
-  console.log("\n5. real CLI, unattended, approved from Drydock");
+  console.log("\n6. real CLI, unattended, approved from Drydock");
   {
     const id = await real({ autonomous: true, input: PROMPT });
     const window = attach(id);
@@ -455,7 +529,7 @@ async function realTier(): Promise<void> {
     await kill(id);
   }
 
-  console.log("\n6. real CLI, unattended, nobody answers");
+  console.log("\n7. real CLI, unattended, nobody answers");
   {
     const id = await real({ autonomous: true, input: PROMPT });
     const failed = await until(async () => (await info(id))?.failure, 60_000);
@@ -465,7 +539,7 @@ async function realTier(): Promise<void> {
     await kill(id);
   }
 
-  console.log("\n7. real CLI, unattended, already allowed");
+  console.log("\n8. real CLI, unattended, already allowed");
   {
     const id = await real({ autonomous: true, input: PROMPT }, ["--allowedTools", TOOL]);
     const window = attach(id);
@@ -483,8 +557,8 @@ async function realTier(): Promise<void> {
   }
 
   for (const [n, name, key, runsAfter] of [
-    [8, "yes", "1", true],
-    [9, "no", "\x1b", false],
+    [9, "yes", "1", true],
+    [10, "no", "\x1b", false],
   ] as const) {
     console.log(`\n${n}. real CLI, supervised, answered "${name}" in the terminal`);
     const id = await real();
@@ -503,6 +577,103 @@ async function realTier(): Promise<void> {
     check(runsAfter ? "and the tool ran" : "and the tool did not run", ran() === runsAfter);
     window.close();
     await kill(id);
+  }
+
+  console.log("\n11. real CLI, unattended, a web search nobody answers");
+  const SEARCH = "Call the WebSearch tool once with the query: drydock. If you have to load it with ToolSearch first, do. Then reply with the word done.";
+  {
+    const id = await real({ autonomous: true, input: SEARCH });
+    check("the prompt raises a gate", (await opens(id, 40_000)) === true);
+    const failed = await until(async () => (await info(id))?.failure, 40_000);
+    check("the run times out and fails", failed?.reason.includes("WebSearch") === true, failed?.reason ?? "no failure");
+    check("and it hands off", (await until(async () => (await info(id))?.handoff, 10_000)) !== undefined);
+    await kill(id);
+  }
+
+  console.log("\n12. real CLI, unattended, a web search already allowed");
+  {
+    const id = await real({ autonomous: true, input: SEARCH }, ["--allowedTools", "WebSearch"]);
+    const window = attach(id);
+    await window.ready;
+    const search = async () => (await rows(id)).find((row) => row.tool === "WebSearch");
+    check("it is listed as ungated", (await until(search, 40_000))?.state === "ungated");
+    await sleep(5_000);
+    check("with no gate and no prompt", window.seen.requestId === "" && !asked(window.seen.output) && (await search())?.state === "ungated");
+    window.close();
+    await kill(id);
+  }
+
+  console.log("\n13. real CLI, unattended, a file outside the working directory");
+  {
+    // Only the file holds the word, so only a Read that ran can put it on screen.
+    const word = `kelp${process.pid}`;
+    fs.writeFileSync(`${VERIFY}/outside.txt`, `${word}\n`);
+    const id = await real({ autonomous: true, input: `Use the Read tool, and no other, on ${VERIFY}/outside.txt and reply with the word in it.` });
+    const window = attach(id);
+    await window.ready;
+    check("the prompt raises a gate", (await opens(id, 40_000)) === true && !window.seen.output.includes(word));
+    await window.answer(id, "allow");
+    check("approving runs the tool", (await until(async () => window.seen.output.includes(word), 30_000)) === true);
+    const list = await rows(id);
+    check("one row for the call", list.length === 1 && list[0].tool === "Read" && list[0].state === "approved", JSON.stringify(list));
+    window.close();
+    await kill(id);
+  }
+
+  const PLAN =
+    `Do not explore. Your plan is one line: create ${VERIFY}/planned.txt containing hi with the Write tool. ` +
+    "Write that plan and call ExitPlanMode at once (load it with ToolSearch if you have to). When it is approved, do it.";
+  const planning = (body: Record<string, unknown> = {}) =>
+    spawn({ cwd: REAL_CWD, args: ["--permission-mode", "plan", "--model", "haiku", "--strict-mcp-config"], ...body });
+  const planGate = (id: string) =>
+    until(async () => (await rows(id)).find((row) => row.tool === "ExitPlanMode" && row.state === "waiting"), 60_000);
+  /** Approve whatever the plan asks for on the way to its gate, and after it. */
+  const approveOthers = async (id: string, window: ReturnType<typeof attach>, stopAt: () => Promise<boolean>) => {
+    const end = Date.now() + 60_000;
+    while (Date.now() < end && !(await stopAt())) {
+      if (window.seen.requestId) {
+        await window.answer(id, "allow");
+        window.seen.requestId = "";
+      }
+      await sleep(200);
+    }
+  };
+  const waitingPlan = async (id: string): Promise<boolean> =>
+    (await rows(id)).some((row) => row.tool === "ExitPlanMode" && row.state === "waiting");
+
+  console.log("\n14. real CLI, unattended, a plan approved from Drydock");
+  {
+    const id = await planning({ autonomous: true, input: PLAN });
+    const window = attach(id);
+    await window.ready;
+    await approveOthers(id, window, () => waitingPlan(id));
+    check("the plan raises a gate", (await planGate(id)) !== undefined);
+    await approveOthers(id, window, async () => fs.existsSync(`${VERIFY}/planned.txt`));
+    check("approving it lets the agent carry it out", fs.existsSync(`${VERIFY}/planned.txt`), JSON.stringify(await rows(id)));
+    window.close();
+    await kill(id);
+  }
+
+  console.log("\n15. real CLI, unattended, a plan approved in the terminal");
+  {
+    const id = await planning({ autonomous: true, input: PLAN });
+    const window = attach(id);
+    await window.ready;
+    await approveOthers(id, window, () => waitingPlan(id));
+    const raised = (await planGate(id)) !== undefined;
+    await sleep(1_500);
+    window.input("1");
+    const row = async () => (await rows(id)).find((r) => r.tool === "ExitPlanMode");
+    check("its gate closes", raised && (await until(async () => (await row())?.state === "unanswered", 10_000)) === true, JSON.stringify(await row()));
+    window.close();
+    await kill(id);
+  }
+  // The CLI writes each plan under ~/.claude/plans, beside other sessions'. Ours
+  // are the ones that name this run's directory.
+  const plans = path.join(process.env.HOME ?? "", ".claude/plans");
+  for (const name of fs.existsSync(plans) ? fs.readdirSync(plans) : []) {
+    const file = path.join(plans, name);
+    if (fs.statSync(file).isFile() && fs.readFileSync(file, "utf8").includes(VERIFY)) fs.rmSync(file);
   }
 
   await stop(daemon);

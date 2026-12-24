@@ -1606,6 +1606,8 @@ export class PtySession {
    * terminal (DRY-113). A listed `tool_use_id` names its row exactly, which
    * keeps one of two identical calls from closing the other's gate. A supervised
    * session reports no call ahead of its gate, so there the input has to do.
+   * Not for a plan: the CLI reports it finished with an empty input (DRY-119),
+   * and only one can be open.
    */
   callFinished(tool: string, input: unknown, toolUseId: unknown): void {
     const listed = typeof toolUseId === "string" && this.tools.has(toolUseId);
@@ -1613,7 +1615,7 @@ export class PtySession {
     for (const [requestId, gate] of this.pending) {
       const same = listed
         ? gate.callId === toolUseId
-        : gate.tool === tool && JSON.stringify(gate.input) === asked;
+        : gate.tool === tool && (tool === "ExitPlanMode" || JSON.stringify(gate.input) === asked);
       if (same) return this.abandonGate(requestId);
     }
   }

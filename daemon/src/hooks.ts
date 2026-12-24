@@ -24,19 +24,17 @@ import * as path from "node:path";
 import { CONFIG } from "./config.js";
 
 /**
- * Every tool that asks for approval in Claude Code's `default` permission mode.
+ * Tools gated on `PreToolUse`: asked about on every call, before the CLI
+ * decides whether it would prompt (DRY-49).
  *
- * This list is load-bearing, not a convenience (DRY-49). Anything that prompts
- * and ISN'T here gets Claude Code's own TUI prompt instead of a Drydock gate —
- * which for an autonomous run means a question drawn inside a PTY that has no
- * window, no rail card, no timeout and no handoff. Verified: with only `Bash`
- * matched, "create a file" printed *"Do you want to create probe-note.txt?"*
- * into a terminal nobody could see and the run sat there indefinitely, its card
- * cheerfully reading "writing probe-note.txt" with the hairline marching.
+ * Everything else that prompts is OTHER_TOOLS' business. A tool in neither gets
+ * Claude Code's own TUI prompt instead of a Drydock gate, which for an
+ * autonomous run means a question drawn inside a PTY that has no window, no rail
+ * card, no timeout and no handoff.
  *
- * Read/Glob/Grep/Task are deliberately absent: they don't prompt, so gating
- * them would invent an approval the CLI never wanted, on the highest-frequency
- * tools an agent uses.
+ * Read/Glob/Grep/Task are deliberately absent: they rarely prompt, so gating
+ * them here would invent an approval the CLI never wanted, on the
+ * highest-frequency tools an agent uses.
  */
 const GATED_TOOLS = "Bash|Edit|MultiEdit|Write|NotebookEdit|WebFetch";
 
@@ -49,15 +47,21 @@ const GATED_TOOLS = "Bash|Edit|MultiEdit|Write|NotebookEdit|WebFetch";
  */
 const REPORTED_TOOLS = "Read|Glob|Grep|Task|Agent|WebSearch";
 
-/**
- * MCP tools, named `mcp__server__tool` (DRY-113).
- *
- * Not in GATED_TOOLS: whether one prompts depends on the user's and project's
- * allow rules, which no list here can know, and PreToolUse fires either way.
- * So they are gated on `PermissionRequest` instead, which the CLI runs only when
- * it is about to ask.
- */
+/** MCP tools, named `mcp__server__tool` (DRY-113). */
 const MCP_TOOLS = "^mcp__";
+
+/**
+ * Every tool GATED_TOOLS leaves out (DRY-113, DRY-119): MCP tools, `WebSearch`,
+ * a `Read` outside the working directory, and whatever the CLI adds next.
+ *
+ * Whether one prompts depends on the user's and project's allow rules, which no
+ * list here can know, and PreToolUse fires either way. So they are gated on
+ * `PermissionRequest` instead, which the CLI runs only when it is about to ask.
+ *
+ * AskUserQuestion is out because a gate can't answer it: the CLI ignores an
+ * allow that doesn't say which option was picked (DRY-122).
+ */
+const OTHER_TOOLS = `^(?!(?:${GATED_TOOLS}|AskUserQuestion)$)`;
 
 /**
  * curl exit codes that mean "the daemon went away", and nothing else.
@@ -195,22 +199,22 @@ const report = {
   ],
 };
 
-// ── MCP tools (DRY-113) ──
+// ── Every other tool (DRY-113, DRY-119) ──
 // Unlike PreToolUse, PermissionRequest runs BESIDE the CLI's own dialog rather
 // than before it, and whichever answers first wins. A "No" typed into the
 // terminal kills the hook; a "Yes" does not, so PostToolUse is how the daemon
 // hears about that one.
 
 // `report`'s command, at another route.
-const mcpDone = {
-  matcher: MCP_TOOLS,
+const otherDone = {
+  matcher: OTHER_TOOLS,
   hooks: report.hooks.map((h) => ({ ...h, command: h.command.replace("/hook/activity", "/hook/posttooluse") })),
 };
 
-const mcpHooks = (gateSeconds: number) => ({
-  PermissionRequest: [gateHook(MCP_TOOLS, "permissionrequest", gateSeconds)],
-  PostToolUse: [mcpDone],
-  PostToolUseFailure: [mcpDone],
+const otherHooks = (gateSeconds: number) => ({
+  PermissionRequest: [gateHook(OTHER_TOOLS, "permissionrequest", gateSeconds)],
+  PostToolUse: [otherDone],
+  PostToolUseFailure: [otherDone],
 });
 
 // An entry of its own rather than more names on `report`'s matcher: a `.` or
@@ -307,7 +311,8 @@ export const CLAUDE_SETTINGS_PATH = path.join(SETTINGS_DIR, "drydock-claude-sett
  * curl and makes a round trip before every Read, Glob and Grep an agent
  * performs, which is the most frequent thing it does. A supervised session
  * renders no rail card, so it would be paying that on every tool call to feed a
- * caption nothing displays.
+ * caption nothing displays. It does pay for one curl AFTER each call (DRY-119),
+ * which is how a gate answered in the terminal gets closed.
  */
 export const CLAUDE_SETTINGS_PATH_AUTONOMOUS = path.join(
   SETTINGS_DIR,
@@ -316,7 +321,7 @@ export const CLAUDE_SETTINGS_PATH_AUTONOMOUS = path.join(
 
 writeSettings(
   CLAUDE_SETTINGS_PATH,
-  JSON.stringify({ hooks: { PreToolUse: [gate(SUPERVISED_WAIT_S)], ...mcpHooks(SUPERVISED_WAIT_S), ...common } }, null, 2),
+  JSON.stringify({ hooks: { PreToolUse: [gate(SUPERVISED_WAIT_S)], ...otherHooks(SUPERVISED_WAIT_S), ...common } }, null, 2),
 );
 writeSettings(
   CLAUDE_SETTINGS_PATH_AUTONOMOUS,
@@ -324,7 +329,7 @@ writeSettings(
     {
       hooks: {
         PreToolUse: [gate(UNATTENDED_WAIT_S), report, mcpReport],
-        ...mcpHooks(UNATTENDED_WAIT_S),
+        ...otherHooks(UNATTENDED_WAIT_S),
         ...common,
       },
     },
