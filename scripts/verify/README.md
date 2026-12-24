@@ -2946,21 +2946,21 @@ The route mutation has to keep answering for an unknown id
 (`manager.get(id) ?? sessionFor(…)`): a bare `manager.get` hangs the request and
 stops the run early, which looks caught and measures nothing.
 
-## mcp-gate.mts (DRY-113)
+## mcp-gate.mts (DRY-113, DRY-119)
 
-An MCP tool call that would prompt raises a Drydock gate; one the user already
-allowed does not. Starts its own daemons on :4520 (`PORT` overrides).
+A call that would prompt raises a Drydock gate, for an MCP tool and for any
+built-in one the first gate leaves out; one the user already allowed does not. Starts its own daemons on :4520 (`PORT` overrides).
 
 ```sh
 (cd daemon && node --import tsx ../scripts/verify/mcp-gate.mts)
 ```
 
-Sections 1-4 run the hook commands out of the daemon's settings file, with no
-CLI. Sections 5-9 drive a real `claude` (haiku, a few short turns) against
+Sections 1-5 run the hook commands out of the daemon's settings file, with no
+CLI. Sections 6-15 drive a real `claude` (haiku, a few short turns) against
 `stub-mcp.mts`; `STUB_ONLY=1` skips them. `REAL_CWD` must be a directory the CLI
 already trusts, and it defaults to this checkout.
 
-**40 passed** is the full run, **25** with `STUB_ONLY=1`.
+**64 passed** is the full run (about three minutes), **38** with `STUB_ONLY=1`.
 
 ### Making sure this one still discriminates
 
@@ -2972,23 +2972,31 @@ ln -s "$PWD/node_modules" /tmp/d113-base/node_modules
 ln -s "$PWD/daemon/node_modules" /tmp/d113-base/daemon/node_modules
 ```
 
-**8 passed, 32 failed**. The eight are the negatives (nothing is asked, the tool
-never runs) and the two things the CLI does by itself.
+**14 passed, 50 failed**. The fourteen are the negatives (nothing is asked, the
+tool never runs) and what the CLI does by itself. Against `49bbde0`, which gates
+MCP tools only: **46 passed, 18 failed**.
 
 One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`, with
 `STUB_ONLY=1`:
 
 | mutation | fails |
 |---|---|
-| no `PostToolUse` hook | 1 |
+| no `PostToolUse` hook | 4 |
 | a closed connection is ignored | 2 |
 | `dontAsk` is treated like any mode | 1 |
 | the gate's `curl` stays at `-m 590` | 1 |
 | the hook's lifetime follows the gate timeout | 1 |
-| a gate does not take over the reported row | 2 |
+| a gate does not take over the reported row | 3 |
 | an always-allowed call does not take it over | 1 |
 | `callFinished` ignores `tool_use_id` | 1 |
-| `callFinished` ignores the input | 1 |
+| `callFinished` ignores the input | 2 |
+| only MCP tools are gated on `PermissionRequest` | 9 |
+| only MCP calls report that they finished | 3 |
+| every tool is, `Bash` and questions included | 5 |
+| the matcher's inner `$` is missing | 2 |
+| `AskUserQuestion` is gated | 2 |
+| an approved plan is a plain allow | 1 |
+| a finished plan is matched by its input | 1 |
 
 ## hook-settings.mts (DRY-114)
 
