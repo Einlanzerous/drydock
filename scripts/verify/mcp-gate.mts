@@ -1,5 +1,7 @@
 // DRY-113, DRY-119: a call that would prompt raises a Drydock gate, whether it is
-// an MCP tool or a built-in one the PreToolUse gate leaves out.
+// an MCP tool or a built-in one the PreToolUse gate leaves out. DRY-123: a gated
+// call the CLI asks about a second time takes one approval, and no more than one
+// call gets through on it.
 //
 // Two tiers. The first starts a daemon with a `claude` that does nothing and
 // RUNS THE HOOK COMMANDS from the settings file that daemon wrote, so the wiring
@@ -319,7 +321,6 @@ async function stubTier(): Promise<void> {
 
     const none = (event: string, tool: string): boolean =>
       !(settingsOf(id).hooks[event] ?? []).some((e) => matches(e.matcher, tool));
-    check("Bash gets no second gate", none("PermissionRequest", "Bash") && none("PostToolUse", "Bash"));
     check("an allowed MCP call costs a supervised session no hook before it", none("PreToolUse", TOOL));
     window.close();
     await kill(id);
@@ -427,8 +428,9 @@ async function stubTier(): Promise<void> {
     const kind = autonomous ? "an unattended run" : "a supervised session";
     const others = ["WebSearch", "Read", "Glob", "Skill", "ExitPlanMode", "TaskCreate", "BashOutput", TOOL];
     check(`${kind} asks once about each of them`, wrong(others, 1) === "", wrong(others, 1));
-    const gated = ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch"];
-    check("and not again about one the first gate has", wrong(gated, 0) === "" && gated.every((t) => hits("PreToolUse", t) === 1), wrong(gated, 0));
+    const gated = ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch", "Monitor"];
+    // Asked again for an `ask` rule, and told when it ran (DRY-123).
+    check("and once more about one the first gate has", wrong(gated, 1) === "" && gated.every((t) => hits("PreToolUse", t) === 1), wrong(gated, 1));
     check("nor about a question a gate can't answer", wrong(["AskUserQuestion"], 0) === "");
     await kill(id);
   }
@@ -481,6 +483,8 @@ async function stubTier(): Promise<void> {
     check("and the run fails, naming it", failed?.reason.includes("WebSearch") === true, failed?.reason);
   }
 
+  await answeredTwice();
+
   await stop(daemon);
   console.log("\n5. the hook outlasts any unattended gate");
   {
@@ -493,6 +497,189 @@ async function stubTier(): Promise<void> {
     await kill(id);
     await stop(daemon);
   }
+}
+
+// --- a call the CLI asks about twice (DRY-123) -------------------------------
+
+/** A gate as the window sees it, forgotten so the next one can be told apart. */
+type Window = ReturnType<typeof attach>;
+
+/**
+ * `PreToolUse` as the CLI runs it for a gated tool, answered from the window.
+ * Resolves once the hook has its answer.
+ */
+async function first(id: string, window: Window, tool: string, input: unknown, use: string, answer = "allow", extra: object = {}): Promise<Record<string, unknown>> {
+  window.seen.requestId = "";
+  const hook = fire(id, "PreToolUse", tool, input, { tool_use_id: use, ...extra });
+  await window.answer(id, answer);
+  return hook.done;
+}
+
+/**
+ * The CLI's own prompt for the same call. `gated` if it raised a gate (which is
+ * then denied), else what the hook was told: `allow`, or `nothing`.
+ */
+async function prompted(id: string, tool: string, input: unknown, extra: object = {}): Promise<string> {
+  const hook = fire(id, "PermissionRequest", tool, input, extra);
+  let out: Record<string, unknown> | undefined;
+  void hook.done.then((o) => (out = o));
+  const up = await until(async () => (await gates(id)) > 0 || out !== undefined);
+  if (up && out === undefined) {
+    const window = attach(id);
+    await window.answer(id, "deny");
+    await hook.done;
+    window.close();
+    return "gated";
+  }
+  const got = await hook.done;
+  return decision(got).behavior ?? (Object.keys(got).length ? JSON.stringify(got) : "nothing");
+}
+
+const waitingOn = (id: string): string | undefined =>
+  (JSON.parse(fs.readFileSync(`${SESSIONS}${id}.tools`, "utf8")) as { waitingOn?: string }).waitingOn;
+
+async function answeredTwice(): Promise<void> {
+  console.log("\n16. a gated call the CLI asks about again");
+  const cmd = (name: string) => ({ command: `touch ${name}`, description: name });
+  const id = await spawn();
+  const window = attach(id);
+  await window.ready;
+  const is = async (name: string, got: Promise<string>, want: string) => {
+    const result = await got;
+    check(name, result === want, result);
+  };
+
+  await first(id, window, "Bash", cmd("a"), "toolu_a");
+  await is("one approval answers the second prompt", prompted(id, "Bash", cmd("a")), "allow");
+  const list = await rows(id);
+  check(
+    "one row, approved by the person",
+    list.length === 1 && list[0].id === "toolu_a" && list[0].state === "approved" && list[0].decidedBy === "user",
+    JSON.stringify(list),
+  );
+  await is("and only once", prompted(id, "Bash", cmd("a")), "gated");
+
+  await first(id, window, "Bash", cmd("b"), "toolu_b");
+  await is("another input is asked about", prompted(id, "Bash", cmd("b2")), "gated");
+  await is("so is another tool with the same input", prompted(id, "Monitor", cmd("b")), "gated");
+  await is("and a subagent's identical call", prompted(id, "Bash", cmd("b"), { agent_id: "sub" }), "gated");
+  await is("none of which spent the approval", prompted(id, "Bash", cmd("b")), "allow");
+
+  await first(id, window, "Bash", cmd("c"), "toolu_c", "allow", { agent_id: "sub" });
+  await is("a subagent's approval is not the main agent's", prompted(id, "Bash", cmd("c")), "gated");
+  await is("and is the subagent's", prompted(id, "Bash", cmd("c"), { agent_id: "sub" }), "allow");
+
+  for (const event of ["PostToolUse", "PostToolUseFailure"]) {
+    await first(id, window, "Bash", cmd(event), `toolu_${event}`);
+    await fire(id, event, "Bash", cmd(event), { tool_use_id: `toolu_${event}` }).done;
+    await is(`${event} drops the unused approval`, prompted(id, "Bash", cmd(event)), "gated");
+  }
+  await first(id, window, "Bash", cmd("d"), "toolu_d");
+  await fire(id, "PostToolUse", "Bash", cmd("d"), { tool_use_id: "toolu_earlier" }).done;
+  await is("an identical call finishing does not", prompted(id, "Bash", cmd("d")), "allow");
+
+  await first(id, window, "Bash", cmd("e"), "toolu_e");
+  await fire(id, "Stop", "", {}).done;
+  await is("the turn ending drops it", prompted(id, "Bash", cmd("e")), "gated");
+
+  await first(id, window, "Bash", cmd("f"), "toolu_f1");
+  window.seen.requestId = "";
+  const twin = fire(id, "PreToolUse", "Bash", cmd("f"), { tool_use_id: "toolu_f2" });
+  await opens(id);
+  const twinGate = window.seen.requestId;
+  // The first call's prompt, while the second is still waiting at its gate.
+  const early = fire(id, "PermissionRequest", "Bash", cmd("f"));
+  const two = await until(async () => (await gates(id)) === 2);
+  check("a new identical call drops it", two === true);
+  window.seen.requestId = twinGate;
+  await window.answer(id, "deny");
+  await twin.done;
+  await early.done;
+
+  await first(id, window, "Bash", cmd("g"), "toolu_g1");
+  await first(id, window, "Bash", cmd("g"), "toolu_g2");
+  await is("two approvals of one input are not two passes", prompted(id, "Bash", cmd("g")), "allow");
+  await is("the second prompt is asked about", prompted(id, "Bash", cmd("g")), "gated");
+
+  await first(id, window, "Bash", cmd("h"), "toolu_h", "deny");
+  await is("a denial is not an approval", prompted(id, "Bash", cmd("h")), "gated");
+
+  // Two identical calls at their gates together: one approved, then one denied.
+  window.seen.requestId = "";
+  const kept = fire(id, "PreToolUse", "Bash", cmd("i"), { tool_use_id: "toolu_i1" });
+  await opens(id);
+  await until(async () => window.seen.requestId !== "");
+  const keptGate = window.seen.requestId;
+  window.seen.requestId = "";
+  const refused = fire(id, "PreToolUse", "Bash", cmd("i"), { tool_use_id: "toolu_i2" });
+  await until(async () => (await gates(id)) === 2 && window.seen.requestId !== "");
+  const refusedGate = window.seen.requestId;
+  window.seen.requestId = keptGate;
+  await window.answer(id, "allow");
+  await kept.done;
+  window.seen.requestId = refusedGate;
+  await window.answer(id, "deny");
+  await refused.done;
+  await is("a later denial takes back an identical call's approval", prompted(id, "Bash", cmd("i")), "gated");
+
+  await first(id, window, "Monitor", { ...cmd("m"), timeout_ms: 1000 }, "toolu_m");
+  await is("a Monitor takes one approval", prompted(id, "Monitor", { ...cmd("m"), timeout_ms: 1000 }), "allow");
+  await first(id, window, "Monitor", { ...cmd("n"), timeout_ms: 1000 }, "toolu_n");
+  await is("not for a longer watch than was shown", prompted(id, "Monitor", { ...cmd("n"), timeout_ms: 1000, persistent: true }), "gated");
+
+  // Nobody answers: the CLI's prompt follows, and is not gated all over again.
+  const silent = await fire(id, "PreToolUse", "Bash", cmd("t"), { tool_use_id: "toolu_t" }).done;
+  const before = (await rows(id)).length;
+  await is("a timed-out gate is not raised again by the prompt", prompted(id, "Bash", cmd("t")), "nothing");
+  check(
+    "and the session still waits for that approval",
+    Object.keys(silent).length === 0 && (await rows(id)).length === before && waitingOn(id) === "permission",
+    `${waitingOn(id)}`,
+  );
+  await is("only that once", prompted(id, "Bash", cmd("t")), "gated");
+
+  for (const [mode, tool] of [
+    ["acceptEdits", "Edit"],
+    ["bypassPermissions", "Bash"],
+    ["auto", "Bash"],
+  ]) {
+    const input = cmd(mode);
+    await fire(id, "PreToolUse", tool, input, { tool_use_id: `toolu_${mode}`, permission_mode: mode }).done;
+    window.seen.requestId = "";
+    const hook = fire(id, "PermissionRequest", tool, input, { permission_mode: mode });
+    const up = await opens(id);
+    await window.answer(id, "allow");
+    const mine = (await rows(id)).filter((r) => r.id === `toolu_${mode}`);
+    check(
+      `${mode} allowed it, so the prompt asks a person, on one row`,
+      up === true && decision(await hook.done).behavior === "allow" && (await rows(id))[0]?.id === `toolu_${mode}` && mine.length === 1 && mine[0].decidedBy === "user",
+      JSON.stringify(mine),
+    );
+  }
+  await fire(id, "PreToolUse", "Bash", cmd("q"), { tool_use_id: "toolu_q", permission_mode: "dontAsk" }).done;
+  await is("dontAsk still answers nothing", prompted(id, "Bash", cmd("q"), { permission_mode: "dontAsk" }), "nothing");
+
+  window.seen.requestId = "";
+  const always = fire(id, "PreToolUse", "Bash", cmd("y"), { tool_use_id: "toolu_y" });
+  await window.answer(id, "allow", true);
+  await always.done;
+  await is("always-allow covers the prompt", prompted(id, "Bash", cmd("y")), "allow");
+  await fire(id, "PreToolUse", "Bash", cmd("z"), { tool_use_id: "toolu_z", permission_mode: "bypassPermissions" }).done;
+  await is("even after a mode allowed the call", prompted(id, "Bash", cmd("z")), "allow");
+  const z = (await rows(id)).filter((r) => r.id === "toolu_z");
+  check("and that row says so", z.length === 1 && z[0].decidedBy === "always-allow", JSON.stringify(z));
+  window.close();
+  await kill(id);
+
+  const run = await spawn({ autonomous: true });
+  const denied = await fire(run, "PreToolUse", "Bash", cmd("u"), { tool_use_id: "toolu_u" }).done;
+  check(
+    "an unattended timeout denies",
+    (denied.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision === "deny",
+    JSON.stringify(denied),
+  );
+  await is("and approves nothing", prompted(run, "Bash", cmd("u")), "gated");
+  await kill(run);
 }
 
 // --- tier two: a real CLI ---------------------------------------------------
@@ -674,6 +861,73 @@ async function realTier(): Promise<void> {
   for (const name of fs.existsSync(plans) ? fs.readdirSync(plans) : []) {
     const file = path.join(plans, name);
     if (fs.statSync(file).isFile() && fs.readFileSync(file, "utf8").includes(VERIFY)) fs.rmSync(file);
+  }
+
+  // An `ask` rule, in the settings file this run's own daemon wrote (DRY-123).
+  // A second `--settings` would replace the daemon's hooks, and a project rule
+  // would mean writing into REAL_CWD.
+  for (const name of ["drydock-claude-settings.json", "drydock-claude-settings-autonomous.json"]) {
+    const file = `${SESSIONS}hooks/${name}`;
+    const settings = JSON.parse(fs.readFileSync(file, "utf8")) as object;
+    fs.writeFileSync(file, JSON.stringify({ ...settings, permissions: { ask: ["Bash(touch *)"] } }));
+  }
+  /** Approve every gate as it comes up, and say which tools they were for. */
+  const approveAll = async (id: string, window: Window, done: () => boolean): Promise<string> => {
+    const answered = new Set<string>();
+    const end = Date.now() + 50_000;
+    let after = 0;
+    while (Date.now() < end && (after === 0 || Date.now() < after)) {
+      const { requestId } = window.seen;
+      if (requestId && !answered.has(requestId)) {
+        answered.add(requestId);
+        await window.answer(id, "allow");
+      }
+      if (after === 0 && done()) after = Date.now() + 4_000;
+      await sleep(100);
+    }
+    return `${answered.size} gate(s)`;
+  };
+  for (const [n, what, tool, prompt] of [
+    [17, "a Bash call an ask rule matches", "Bash", "Run exactly this command with the Bash tool, once: touch FILE  Then reply with the word done."],
+    [18, "a Monitor call", "Monitor", "Call the Monitor tool once (load it with ToolSearch if you have to) with command: touch FILE  description: probe  timeout_ms: 20000. Do not use Bash. Then reply with the word done."],
+  ] as const) {
+    console.log(`\n${n}. real CLI, unattended, ${what}`);
+    const file = `${VERIFY}/touched-${n}`;
+    const id = await real({ autonomous: true, input: prompt.replace("FILE", file) });
+    const window = attach(id);
+    await window.ready;
+    const count = await approveAll(id, window, () => fs.existsSync(file));
+    check("it runs after one approval", count === "1 gate(s)" && fs.existsSync(file), count);
+    const list = (await rows(id)).filter((r) => r.tool !== "ToolSearch");
+    check(
+      "one row, approved by the person",
+      list.length === 1 && list[0].tool === tool && list[0].state === "approved" && list[0].decidedBy === "user",
+      JSON.stringify(list),
+    );
+    check("and the run has not failed", !(await info(id))?.failure);
+    window.close();
+    await kill(id);
+  }
+
+  console.log("\n19. real CLI, supervised, an ask rule and nobody answers in time");
+  {
+    const file = `${VERIFY}/touched-19`;
+    const id = await real();
+    const window = attach(id);
+    await window.ready;
+    await sleep(5_000);
+    window.input(`Run exactly this command with the Bash tool, once: touch ${file}`);
+    await sleep(500);
+    window.input("\r");
+    const raised = await opens(id, 40_000);
+    check("the gate is raised", raised === true);
+    check("and handed back", (await closes(id, REAL_GATE_MS + 5_000)) === true);
+    await sleep(4_000);
+    check("the CLI's prompt raises no second gate", (await gates(id)) === 0 && !fs.existsSync(file));
+    window.input("1");
+    check("and answering it there runs the call", (await until(async () => fs.existsSync(file), 10_000)) === true);
+    window.close();
+    await kill(id);
   }
 
   await stop(daemon);

@@ -2,6 +2,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
+import { PreAnswers } from "./approvals.js";
 import { Backlog } from "./backlog.js";
 import { CONFIG } from "./config.js";
 import { CLAUDE_SETTINGS_PATH, CLAUDE_SETTINGS_PATH_AUTONOMOUS } from "./hooks.js";
@@ -318,7 +319,8 @@ function describeToolCall(tool: string, input: unknown): string {
       return path ? `writing ${short(path)}` : "writing a file";
     case "Read":
       return path ? `reading ${short(path)}` : "reading a file";
-    case "Bash": {
+    case "Bash":
+    case "Monitor": {
       const cmd = arg("command");
       return cmd ? `running ${cmd.split("\n")[0].slice(0, 80)}` : "running a command";
     }
@@ -530,6 +532,8 @@ export class PtySession {
    * is nowhere for it to persist to.
    */
   private readonly allowedTools = new Set<string>();
+  /** For the CLI's own prompt about a call `PreToolUse` has answered (DRY-123). */
+  readonly preAnswers = new PreAnswers();
   /** Fired at most once per terminal state; see notifyRunEnd. */
   private endsAnnounced = new Set<RunEndReason>();
   /** This process was signalled on purpose, so its exit code isn't a verdict. */
@@ -1710,7 +1714,8 @@ export class PtySession {
    * Not for a plan: the CLI reports it finished with an empty input (DRY-119),
    * and only one can be open.
    */
-  callFinished(tool: string, input: unknown, toolUseId: unknown): void {
+  callFinished(tool: string, input: unknown, toolUseId: unknown, agent?: unknown): void {
+    this.preAnswers.forget({ tool, input, agent }, toolUseId);
     if (this.waitingOn === "permission") this.setWaiting(undefined);
     const listed = typeof toolUseId === "string" && this.tools.has(toolUseId);
     const asked = JSON.stringify(input);
