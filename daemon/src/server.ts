@@ -415,7 +415,7 @@ async function readJson(req: http.IncomingMessage): Promise<any> {
 
 function watchers(): string[] {
   accessTokens.refresh();
-  return accessTokens.names();
+  return accessTokens.names("read");
 }
 
 /** Marker so the route can answer 413 instead of a generic 500. */
@@ -471,8 +471,9 @@ const server = http.createServer(async (req, res) => {
     const { pathname } = url;
 
     // FIRST, before any route and before asking whether auth is on (DRY-106). A
-    // request carrying an access token is answered in reader.ts and goes no
-    // further, so nothing below, now or later, has to know such callers exist.
+    // request carrying an access token is answered in reader.ts or answers.ts and
+    // goes no further, so nothing below, now or later, has to know such callers
+    // exist.
     if (readers.handle(req, res, url)) return;
 
     /** The authenticated caller. Filled in by the gate below; see `me()`. */
@@ -2100,7 +2101,7 @@ server.listen(CONFIG.port, CONFIG.host, () => {
       fix: "set DRYDOCK_AUTH_PASSWORD, or bind DRYDOCK_HOST=127.0.0.1",
     });
   }
-  // Says which read tokens are live, and warns when auth is off (DRY-106).
+  // Says which access tokens are live, and warns when auth is off (DRY-106).
   accessTokens.refresh();
   // Look for finished worktrees (DRY-90). AFTER the port is bound and never
   // awaited: it walks git repos, and the reason `manager.reconcile()` above sits

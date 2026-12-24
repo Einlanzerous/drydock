@@ -60,8 +60,9 @@ anyone. A token that is revoked, expired, malformed or in a URL is a 401.
    six times its size as JSON; counting it closes every attach, forever.
 5. **An expiry changes nothing on disk**, so the sweep looks at the clock as well
    as the file.
-6. **`ddanswer_` is already reserved** for DRY-109. A daemon without that ticket
-   must refuse those tokens, not take them for the owner.
+6. **`ddanswer_` was reserved here before DRY-109 used it.** A daemon without that
+   ticket must refuse those tokens, not take them for the owner. A third kind needs
+   the same.
 7. **It is not a boundary against the host user.** Agents run as that user and can
    edit the file, as they can already read the signing key beside it.
 

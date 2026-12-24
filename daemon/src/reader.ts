@@ -6,11 +6,16 @@
 // anybody remembering to refuse it. For the same reason there is no `Identity`
 // anywhere in this file: with auth off, or one account, `ownedBy` is true of
 // everybody, so a reader must never be a thing that question can be asked about.
+//
+// This is the way in for EVERY access token. One that answers gates (DRY-109) is
+// told apart here and handed to answers.ts, and never reaches a reader's routes.
 import type * as http from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
+import { Answers } from "./answers.js";
 import { mentionsAccessToken } from "./auth/access-token-file.js";
-import type { AccessTokens, Reader } from "./auth/access-tokens.js";
+import type { AccessTokens, Reader, TokenHolder } from "./auth/access-tokens.js";
+import { RefusalLog } from "./auth/refusal-log.js";
 import { bearerFrom } from "./auth/tokens.js";
 import { Backlog } from "./backlog.js";
 import { describe, log } from "./log.js";
@@ -37,11 +42,9 @@ const CLOSE_GRACE_MS = 500;
 const MAX_FRAME_BYTES = 4 * 1024;
 
 const HEARTBEAT_MS = 25 * 1000;
-const REFUSAL_LOG_EVERY_MS = 60 * 1000;
-/** Bounds the limiter's memory; the paths in it are chosen by the caller. */
-const REFUSAL_LOG_KEYS = 500;
 
 const REFUSED = "this token can only watch sessions";
+const NO_SOCKETS = "this token cannot open a socket";
 const BAD_TOKEN = "this access token is not valid here";
 
 type Send = (res: http.ServerResponse, status: number, body: unknown) => void;
@@ -94,7 +97,8 @@ export class Readers {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   private readonly connections = new Set<Connection>();
   private sweeper?: NodeJS.Timeout;
-  private readonly refusals = new Map<string, number>();
+  private readonly refusals = new RefusalLog();
+  private readonly answers: Answers;
 
   constructor(
     private readonly manager: SessionManager,
@@ -102,6 +106,7 @@ export class Readers {
     private readonly send: Send,
     private readonly refuseUpgrade: RefuseUpgrade,
   ) {
+    this.answers = new Answers(manager, tokens, this.refusals, send, BAD_TOKEN);
     // Listening makes answering our job; see the same handler in server.ts.
     this.wss.on("wsClientError", (err, socket) => {
       log.warn("reader's websocket handshake failed", { err: err.message });
@@ -122,11 +127,12 @@ export class Readers {
     const caller = this.resolve(req, url);
     if (caller === "none") return false;
     if (caller === "bad") {
-      this.logRefusal(null, req.method, url.pathname, 401);
+      this.refusals.note(null, req.method, url.pathname, 401);
       this.send(res, 401, { error: BAD_TOKEN });
       return true;
     }
-    this.route(caller, req, res, url.pathname);
+    if (caller.audience === "answer") this.answers.route(caller, req, res, url.pathname);
+    else this.route(caller, req, res, url.pathname);
     return true;
   }
 
@@ -135,19 +141,19 @@ export class Readers {
     const caller = this.resolve(req, url);
     if (caller === "none") return false;
     if (caller === "bad") {
-      this.logRefusal(null, "upgrade", url.pathname, 401);
+      this.refusals.note(null, "upgrade", url.pathname, 401);
       this.refuseUpgrade(socket, 401, BAD_TOKEN);
       return true;
     }
     const match = url.pathname.match(/^\/api\/sessions\/([^/]+)\/attach$/);
-    if (!match) {
-      this.logRefusal(caller, "upgrade", url.pathname, 403);
-      this.refuseUpgrade(socket, 403, REFUSED);
+    if (!match || caller.audience !== "read") {
+      this.refusals.note(caller, "upgrade", url.pathname, 403);
+      this.refuseUpgrade(socket, 403, caller.audience === "read" ? REFUSED : NO_SOCKETS);
       return true;
     }
     const session = this.session(match[1]);
     if (!session) {
-      this.logRefusal(caller, "upgrade", url.pathname, 404);
+      this.refusals.note(caller, "upgrade", url.pathname, 404);
       this.refuseUpgrade(socket, 404, "unknown session");
       return true;
     }
@@ -156,18 +162,18 @@ export class Readers {
   }
 
   /**
-   * Whose token this is: a live reader, a token that must be refused, or none.
+   * Whose token this is: a live holder, a token that must be refused, or none.
    *
    * Matched ANYWHERE in the header, not only as a well-formed bearer. "Sent an
    * access token badly" must not come out as "sent nothing", which on a daemon
    * with auth off is the owner. In the URL it is refused even when it is valid:
    * the one consumer can set headers, and URLs end up in logs.
    */
-  private resolve(req: http.IncomingMessage, url: URL): Reader | "bad" | "none" {
+  private resolve(req: http.IncomingMessage, url: URL): TokenHolder | "bad" | "none" {
     if (url.searchParams.getAll("token").some(mentionsAccessToken)) return "bad";
     const header = req.headers.authorization;
     if (!header || !mentionsAccessToken(header)) return "none";
-    return this.tokens.reader(bearerFrom(header) ?? "") ?? "bad";
+    return this.tokens.holder(bearerFrom(header) ?? "") ?? "bad";
   }
 
   /** The session, if a reader may know it exists. */
@@ -195,14 +201,14 @@ export class Readers {
         if (!session) {
           // The same words an unknown id gets, so the answer does not say that
           // a session without a ticket exists.
-          this.logRefusal(reader, req.method, pathname, 404);
+          this.refusals.note(reader, req.method, pathname, 404);
           return this.send(res, 404, { error: `unknown session ${one[1]}` });
         }
         const body = one[2] === "tools" ? session.toolHistory() : transcriptBody(session);
         return this.send(res, 200, body);
       }
     }
-    this.logRefusal(reader, req.method, pathname, 403);
+    this.refusals.note(reader, req.method, pathname, 403);
     this.send(res, 403, { error: REFUSED });
   }
 
@@ -360,34 +366,5 @@ export class Readers {
       connection.close();
       setTimeout(connection.cut, CLOSE_GRACE_MS).unref?.();
     }
-  }
-
-  /**
-   * One line per token and path per minute. Tokens that name nobody share one
-   * key: whoever is guessing picks the paths, and must not pick the log's size.
-   */
-  private logRefusal(
-    reader: Reader | null,
-    method: string | undefined,
-    pathname: string,
-    status: number,
-  ): void {
-    const now = Date.now();
-    const key = reader ? `${reader.hash} ${method} ${pathname}` : "bad";
-    if (now - (this.refusals.get(key) ?? -Infinity) < REFUSAL_LOG_EVERY_MS) return;
-    if (this.refusals.size >= REFUSAL_LOG_KEYS) {
-      for (const [k, at] of this.refusals) {
-        if (now - at >= REFUSAL_LOG_EVERY_MS) this.refusals.delete(k);
-      }
-      if (this.refusals.size >= REFUSAL_LOG_KEYS) return;
-    }
-    this.refusals.set(key, now);
-    log.warn("access token refused", {
-      consumer: reader?.consumer,
-      method,
-      // Somebody will paste one into the path sooner or later.
-      path: mentionsAccessToken(pathname) ? "(contains a token)" : pathname.slice(0, 200),
-      status,
-    });
   }
 }

@@ -9,14 +9,16 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 /**
- * Prefixes that mark a credential as an access token rather than a person's.
+ * What a token may do, and the prefix that says so: watch ticketed runs
+ * (DRY-106), or answer a waiting gate on one (DRY-109). One or the other. A
+ * record holds a single audience, so no token ever does both.
  *
- * `ddanswer_` belongs to DRY-109 and nothing issues one yet. It is reserved now
- * because a daemon with auth off treats any credential it does not recognise as
- * the owner, so one that predates DRY-109 has to refuse those tokens too.
+ * A new kind needs its prefix reserved a release early. A daemon with auth off
+ * treats any credential it does not recognise as the owner.
  */
-export const READ_PREFIX = "ddread_";
-export const RESERVED_PREFIXES = [READ_PREFIX, "ddanswer_"] as const;
+export const PREFIXES = { read: "ddread_", answer: "ddanswer_" } as const;
+export type Audience = keyof typeof PREFIXES;
+export const AUDIENCES = Object.keys(PREFIXES) as Audience[];
 
 export const NAME_PATTERN = /^[a-z0-9-]{1,32}$/;
 
@@ -44,13 +46,13 @@ export function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token, "utf8").digest("hex");
 }
 
-export function newReadToken(): string {
-  return READ_PREFIX + crypto.randomBytes(32).toString("base64url");
+export function newToken(audience: Audience): string {
+  return PREFIXES[audience] + crypto.randomBytes(32).toString("base64url");
 }
 
 /** Does this text carry an access token of any kind, wherever in it that sits? */
 export function mentionsAccessToken(text: string): boolean {
-  return RESERVED_PREFIXES.some((prefix) => text.includes(prefix));
+  return AUDIENCES.some((audience) => text.includes(PREFIXES[audience]));
 }
 
 export function expired(record: AccessTokenRecord, now = Date.now()): boolean {

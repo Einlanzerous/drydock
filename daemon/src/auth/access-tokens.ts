@@ -9,20 +9,30 @@ import { CONFIG } from "../config.js";
 import { log } from "../log.js";
 import { expandHome } from "../repos.js";
 import {
+  AUDIENCES,
   expired,
   hashToken,
-  READ_PREFIX,
+  PREFIXES,
   readTokenFile,
   type AccessTokenRecord,
+  type Audience,
 } from "./access-token-file.js";
 
-/** Somebody who may watch ticketed sessions, and nothing else. Has no user id. */
-export interface Reader {
+/** Whoever sent an access token. Has no user id, because it is not a person. */
+interface Holder<A extends Audience> {
+  audience: A;
   /** The name the token was issued under. */
   consumer: string;
   /** Identifies the TOKEN, so revoking one never touches another. Never logged. */
   hash: string;
 }
+
+/** May watch ticketed sessions, and nothing else (DRY-106). */
+export type Reader = Holder<"read">;
+/** May answer a waiting gate on one, and nothing else (DRY-109). */
+export type Answerer = Holder<"answer">;
+/** A union, so handing one kind's code the other kind does not compile. */
+export type TokenHolder = Reader | Answerer;
 
 export class AccessTokens {
   private readonly file = expandHome(CONFIG.auth.accessTokensFile);
@@ -63,11 +73,15 @@ export class AccessTokens {
       });
       return;
     }
-    const names = this.names();
-    log.info("access tokens loaded", { file: this.file, read: names.join(",") || "(none)" });
-    if (names.length > 0 && !CONFIG.auth.enabled) {
+    const list = (audience: Audience): string => this.names(audience).join(",") || "(none)";
+    log.info("access tokens loaded", {
+      file: this.file,
+      read: list("read"),
+      answer: list("answer"),
+    });
+    if (AUDIENCES.some((audience) => this.names(audience).length > 0) && !CONFIG.auth.enabled) {
       log.warn(
-        "read tokens exist but auth is off — they limit their holder and protect nothing: a request with no token can still do anything",
+        "access tokens exist but auth is off — they limit their holder and protect nothing: a request with no token can still do anything",
         { fix: "set DRYDOCK_AUTH_PASSWORD" },
       );
     }
@@ -84,31 +98,32 @@ export class AccessTokens {
     }
   }
 
-  /** The reader this token names, or null for any reason it does not work. */
-  reader(token: string): Reader | null {
-    if (!token.startsWith(READ_PREFIX)) return null;
+  /** Whose token this is, or null for any reason it does not work. */
+  holder(token: string): TokenHolder | null {
+    const audience = AUDIENCES.find((a) => token.startsWith(PREFIXES[a]));
+    if (!audience) return null;
     this.refresh();
     const hash = hashToken(token);
     const presented = Buffer.from(hash, "hex");
     let found: AccessTokenRecord | undefined;
     // No early exit: how long this takes must not say which entry matched.
-    for (const record of this.live()) {
+    for (const record of this.live(audience)) {
       if (crypto.timingSafeEqual(presented, Buffer.from(record.sha256, "hex"))) found = record;
     }
-    return found ? { consumer: found.name, hash } : null;
+    return found ? ({ audience, consumer: found.name, hash } as TokenHolder) : null;
   }
 
-  /** Is a reader who already got in still welcome? Call `refresh()` first. */
-  stillLive(reader: Reader): boolean {
-    return this.live().some((record) => record.sha256 === reader.hash);
+  /** Is a holder who already got in still welcome? Call `refresh()` first. */
+  stillLive(holder: TokenHolder): boolean {
+    return this.live(holder.audience).some((record) => record.sha256 === holder.hash);
   }
 
-  /** Who can watch, for the note on the ticket panel. */
-  names(): string[] {
-    return this.live().map((record) => record.name);
+  /** Who holds a working token of this kind. */
+  names(audience: Audience): string[] {
+    return this.live(audience).map((record) => record.name);
   }
 
-  private live(): AccessTokenRecord[] {
-    return this.tokens.filter((t) => t.audience === "read" && !expired(t));
+  private live(audience: Audience): AccessTokenRecord[] {
+    return this.tokens.filter((t) => t.audience === audience && !expired(t));
   }
 }
