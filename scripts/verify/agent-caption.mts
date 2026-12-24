@@ -150,7 +150,7 @@ try {
 
   await fetch(`${API}/api/sessions/${id}/kill`, { method: "POST" });
 } finally {
-  if (daemon && daemon.exitCode === null) {
+  if (daemon && daemon.exitCode === null && daemon.signalCode === null) {
     const gone = new Promise((r) => daemon!.once("exit", r));
     daemon.kill();
     await gone;
