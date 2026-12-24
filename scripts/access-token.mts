@@ -1,7 +1,9 @@
-// Issue, list and revoke the tokens that let another service watch (DRY-106).
+// Issue, list and revoke the tokens that let another service watch ticketed runs
+// (DRY-106) or answer their gates (DRY-109). One token does one or the other.
 //
 //   node --import tsx scripts/access-token.mts issue switchyard | signet set …
 //   node --import tsx scripts/access-token.mts issue switchyard --expires 2027-06-30
+//   node --import tsx scripts/access-token.mts issue switchyard --audience answer | …
 //   node --import tsx scripts/access-token.mts list
 //   node --import tsx scripts/access-token.mts revoke switchyard --audience read
 //
@@ -12,12 +14,14 @@
 // A token can be printed once and never again, since only its hash is kept.
 import { parseArgs } from "node:util";
 import {
+  AUDIENCES,
   expired,
   hashToken,
   NAME_PATTERN,
-  newReadToken,
+  newToken,
   readTokenFile,
   writeTokenFile,
+  type Audience,
 } from "../daemon/src/auth/access-token-file.js";
 
 // Loading the config announces the `.env` it found, on stdout. `issue` is made
@@ -27,7 +31,7 @@ console.log = console.error;
 const { CONFIG } = await import("../daemon/src/config.js");
 const { expandHome } = await import("../daemon/src/repos.js");
 
-const USAGE = `usage: access-token.mts issue <name> [--expires YYYY-MM-DD] [--show]
+const USAGE = `usage: access-token.mts issue <name> [--audience read|answer] [--expires YYYY-MM-DD] [--show]
        access-token.mts list
        access-token.mts revoke <name> --audience <audience>
 `;
@@ -93,8 +97,9 @@ function wantName(): string {
 switch (command) {
   case "issue": {
     const who = wantName();
-    if (values.audience !== undefined && values.audience !== "read") {
-      fail("only read tokens can be issued");
+    const audience = (values.audience ?? "read") as Audience;
+    if (!AUDIENCES.includes(audience)) {
+      fail("--audience is read or answer. No token does both: issue one of each");
     }
     const expiresAt = values.expires === undefined ? null : endOfDay(values.expires);
     // Before anything is written, so a refusal leaves nothing behind.
@@ -102,16 +107,16 @@ switch (command) {
       fail("this would print the token on your screen. Pipe it somewhere, or add --show");
     }
     const tokens = onFile();
-    if (tokens.some((t) => t.name === who && t.audience === "read")) {
-      fail(`${who} already has a read token. Revoke it first`);
+    if (tokens.some((t) => t.name === who && t.audience === audience)) {
+      fail(`${who} already has a token for that (${audience}). Revoke it first`);
     }
-    const token = newReadToken();
+    const token = newToken(audience);
     writeTokenFile(file, [
       ...tokens,
-      { name: who, audience: "read", sha256: hashToken(token), createdAt: Date.now(), expiresAt },
+      { name: who, audience, sha256: hashToken(token), createdAt: Date.now(), expiresAt },
     ]);
     process.stdout.write(`${token}\n`);
-    say(`issued a read token to ${who}, ${expiresAt === null ? "until revoked" : `through ${values.expires} UTC`}`);
+    say(`issued to ${who}, audience ${audience}, ${expiresAt === null ? "until revoked" : `through ${values.expires} UTC`}`);
     if (!CONFIG.auth.enabled) {
       say("note: auth is off here, so anyone who can reach the port can do anything without a token");
     }
@@ -134,7 +139,7 @@ switch (command) {
   case "revoke": {
     const who = wantName();
     // Required, so taking back one kind can't take the other along unnoticed.
-    if (!values.audience) fail("say which kind: --audience read");
+    if (!values.audience) fail("say which kind: --audience read or --audience answer");
     const tokens = onFile();
     const kept = tokens.filter((t) => t.name !== who || t.audience !== values.audience);
     if (kept.length === tokens.length) fail(`${who} has no ${values.audience} token`);

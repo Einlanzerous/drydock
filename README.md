@@ -147,6 +147,26 @@ nor is a workspace's zsh. The ticket panel names who can watch. With auth off th
 token still limits its holder but protects nothing, since anyone who can reach the
 port can send no token at all.
 
+#### A token that can only answer
+
+A second kind of token approves or denies one waiting gate and does nothing else
+(DRY-109). It cannot list, watch, type or start anything, and no token does both:
+a service that watches and answers holds one of each, under one name.
+
+```sh
+node --import tsx scripts/access-token.mts issue switchyard --audience answer
+node --import tsx scripts/access-token.mts revoke switchyard --audience answer
+```
+
+It answers only for an **unattended** run that has a ticket, and stops working on
+one the moment somebody takes it over. With several accounts, only a run started
+as shared can be answered this way; private is the default. There is no "always
+allow". Every answer must name a person, whom the agent and the daemon log are told
+about as named by that service: Drydock cannot check the name.
+
+**Whoever steals one can approve any command such a run is waiting on, under any
+name.** Issue it only when something is ready to use it.
+
 ### Is it healthy, and is it suspect?
 
 `GET /healthz` is a report and `GET /readyz` is a signal (DRY-48). Both are

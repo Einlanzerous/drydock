@@ -13,7 +13,7 @@
 // started with; this writes and removes them, so never point them at a real one.
 import * as fs from "node:fs";
 import { chromium, type Page } from "playwright";
-import { hashToken, newReadToken, writeTokenFile } from "../../daemon/src/auth/access-token-file.js";
+import { hashToken, newToken, writeTokenFile } from "../../daemon/src/auth/access-token-file.js";
 
 const need = (name: string): string => {
   const value = process.env[name];
@@ -81,7 +81,7 @@ try {
       {
         name: "switchyard",
         audience: "read",
-        sha256: hashToken(newReadToken()),
+        sha256: hashToken(newToken("read")),
         createdAt: Date.now(),
         expiresAt: null,
       },

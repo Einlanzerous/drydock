@@ -24,7 +24,7 @@ curl -s -X POST localhost:4399/api/sessions -H 'Content-Type: application/json' 
    one somebody is waiting on. The notifier hands the session over; ask it. The
    check is a killed session emitting at all (`exitCode: 129`), not a clean one.
 3. **`visibleTo`, not `ownedBy`** — deliberately looser than the gate filter
-   beside it. A gate is a question only its owner can answer and it carries the
+   beside it. Of the accounts, only its owner can answer a gate, and it carries the
    tool's input; an exit is three fields a spectator on a public run can already
    read off `/api/sessions`, and withholding it leaves their card marching
    forever. Test both halves under multi-user, since only one of them is a leak:

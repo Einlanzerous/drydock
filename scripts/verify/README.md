@@ -3074,6 +3074,33 @@ Break a COPY of `daemon/` (with `node_modules` linked, as for DRY-110) and point
 zeros are why every mode is run: `ownedBy` really is false for a stranger in
 `multi`, and the auth-off check only matters with auth off.
 
+## A token that can only answer (DRY-109)
+
+`answer-token.mts` raises real gates through the hook endpoint and checks what the
+hook is told, since that is what an agent acts on. It shares `access-rig.mts` with
+`read-token.mts`: the same database, variables and side-by-side loop as above, with
+the other script's name. About 10 seconds.
+
+The full run is **7 + 69 + 69 + 69 + 69 + 78 = 361 passed**. `ONLY=owner` checks
+that the owner's use of the route has not changed, and passes (10) with
+`DAEMON_ROOT` at a daemon from before DRY-109 as well.
+
+### Making sure this one still discriminates
+
+Broken copies as above. Failures, the same in all five runs except where noted:
+
+| broken copy | failures |
+|---|---|
+| `always` is ignored instead of refused | 4 |
+| the ticket check is removed | 6 |
+| a read token is let in to answer | 2 |
+| `answeredBy` is optional | 4 |
+| token, session and kind of run are checked only before the body is read | 15 |
+| a private run can be answered | 8 in `multi`, 0 elsewhere |
+| a supervised run can be answered | 4 |
+| no default reason is given | 3 |
+| a half-sent body is acted on | 12 |
+
 ## Which database errors start the cooldown (DRY-116)
 
 `store-errors.mts` holds both halves. A statement the database rejected (a taken

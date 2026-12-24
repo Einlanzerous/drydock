@@ -273,6 +273,22 @@ the Drydock password does not touch it.
 Private runs are not hidden from it. If a run must not be seen from Switchyard,
 start it without a ticket.
 
+### Letting Switchyard answer gates (DRY-109)
+
+A separate token, so it can be revoked while watching goes on. It approves commands
+on this host, so do not issue it before Switchyard can use it (SWY-630), nor before
+this daemon is deployed: one with only DRY-106 refuses it, and one from before that
+with auth off treats its holder as the owner.
+
+```sh
+node --import tsx scripts/access-token.mts issue switchyard --audience answer | <store it in Signet>
+node --import tsx scripts/access-token.mts revoke switchyard --audience answer
+```
+
+In Signet it is a second secret in Switchyard's project. Each answer is one line in
+the daemon log, `gate answered`, with the person Switchyard named, the ticket, the
+tool and the decision. The reason and the command are not logged.
+
 ## Shell (container)
 
 Built and pushed by `.github/workflows/publish-shell.yml`, which publishes two

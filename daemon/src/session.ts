@@ -612,6 +612,19 @@ export class PtySession {
   }
 
   /**
+   * May an answer token know about this one? (DRY-109)
+   *
+   * Narrower than `watchable`: on a daemon with accounts, a private run is
+   * answered by its owner, in Drydock, and only a shared one from outside. The
+   * token names a person this daemon cannot match to an account, so it has no
+   * way to let a private run's own starter through. Whether a gate may be
+   * answered also depends on the run being unattended; see answers.ts.
+   */
+  get answerable(): boolean {
+    return this.watchable && (!ownershipApplies() || this.visibility === "public");
+  }
+
+  /**
    * Hand this session to the first account, at bootstrap (DRY-27).
    *
    * Persisted immediately, not just held in memory: the index file is what a
