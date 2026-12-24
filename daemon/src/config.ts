@@ -44,13 +44,12 @@ function num(raw: string | undefined, fallback: number): number {
 /**
  * Permission modes a spawn may ask for (DRY-49).
  *
- * `manual` is the CLI's own no-flag default — verified: a `claude` spawned with
- * no `--permission-mode` reports "manual mode on". It is represented here so a
- * host and a launch panel can *name* the safe posture, but it is passed by
- * OMITTING the flag rather than sending it, which keeps the common path
- * byte-identical to what shipped and can't break if the CLI renames it.
+ * Every one of them is sent to the CLI, `manual` included (DRY-112). Leaving the
+ * flag off does not mean "ask first": the CLI then takes `defaultMode` from the
+ * host's settings or its own built-in default, which has been `auto` for
+ * interactive sessions since 2.1.284, so a "manual" run raised no gate at all.
  *
- * The rest are passed through to `--permission-mode` verbatim. The list is a
+ * The list is a
  * whitelist, not documentation: an unrecognised value from a request must not
  * reach a spawn argument.
  */
@@ -68,6 +67,15 @@ export const PERMISSION_MODES = new Set<string>([
   "bypassPermissions",
   "dontAsk",
 ]);
+
+/**
+ * A mode as the CLI spells it, both in `--permission-mode` and in a hook's
+ * `permission_mode`. `default` is its original name for `manual`: 2.1.200 added
+ * `manual` as an alias, so `default` is the spelling every version accepts.
+ */
+export function cliPermissionMode(mode: PermissionMode): string {
+  return mode === "manual" ? "default" : mode;
+}
 
 /**
  * Numeric knob where ZERO is a meaningful value rather than a typo.
@@ -341,6 +349,13 @@ export const CONFIG = {
     secret: process.env.DRYDOCK_AUTH_SECRET || undefined,
     /** Per-port like the log and the state file, and for the same reason. */
     keyFile: process.env.DRYDOCK_AUTH_KEY_FILE ?? `~/.drydock/auth-key-${PORT}`,
+    /**
+     * The access tokens this daemon honours, as hashes (DRY-106). Written by
+     * `scripts/access-token.mts`, re-read when it changes. Per-port so a dev
+     * daemon never accepts a token issued for production. Missing means none.
+     */
+    accessTokensFile:
+      process.env.DRYDOCK_ACCESS_TOKENS_FILE ?? `~/.drydock/access-tokens-${PORT}.json`,
     /**
      * How long a login lasts. Thirty days because the thing being protected is
      * reached from a browser somebody keeps open for weeks, and a desk that

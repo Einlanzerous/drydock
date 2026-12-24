@@ -44,7 +44,7 @@ const GATED_TOOLS = "Bash|Edit|MultiEdit|Write|NotebookEdit|WebFetch";
  * below), because a supervised session pays a subprocess per tool call for a
  * caption that has nowhere to render.
  */
-const REPORTED_TOOLS = "Read|Glob|Grep|Task|WebSearch";
+const REPORTED_TOOLS = "Read|Glob|Grep|Task|Agent|WebSearch";
 
 /**
  * curl exit codes that mean "the daemon went away", and nothing else.
