@@ -19,6 +19,7 @@
 import * as os from "node:os";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { CONFIG } from "./config.js";
 
 /**
  * Every tool that asks for approval in Claude Code's `default` permission mode.
@@ -45,6 +46,16 @@ const GATED_TOOLS = "Bash|Edit|MultiEdit|Write|NotebookEdit|WebFetch";
  * caption that has nowhere to render.
  */
 const REPORTED_TOOLS = "Read|Glob|Grep|Task|Agent|WebSearch";
+
+/**
+ * MCP tools, named `mcp__server__tool` (DRY-113).
+ *
+ * Not in GATED_TOOLS: whether one prompts depends on the user's and project's
+ * allow rules, which no list here can know, and PreToolUse fires either way.
+ * So they are gated on `PermissionRequest` instead, which the CLI runs only when
+ * it is about to ask.
+ */
+const MCP_TOOLS = "^mcp__";
 
 /**
  * curl exit codes that mean "the daemon went away", and nothing else.
@@ -159,6 +170,54 @@ const report = {
   ],
 };
 
+// ── MCP tools (DRY-113) ──
+// Unlike PreToolUse, PermissionRequest runs BESIDE the CLI's own dialog rather
+// than before it, and whichever answers first wins. A "No" typed into the
+// terminal kills the hook; a "Yes" does not, so PostToolUse is how the daemon
+// hears about that one.
+
+/**
+ * The daemon reads this hook's connection closing as "the CLI gave up on it", so
+ * on an unattended run the hook must never run out first. Matching the gate's
+ * timeout is not enough: the CLI counts from the first POST, while a restarted
+ * daemon starts the gate's timer again.
+ */
+const mcpGate = (seconds: number) => ({
+  matcher: MCP_TOOLS,
+  hooks: [
+    {
+      type: "command",
+      timeout: seconds + 10,
+      command: withRetry(
+        GATE_CURL.replace("/hook/pretooluse", "/hook/permissionrequest").replace("-m 590", `-m ${seconds}`),
+        { body: true },
+      ),
+    },
+  ],
+});
+
+// `report`'s command, at another route.
+const mcpDone = {
+  matcher: MCP_TOOLS,
+  hooks: report.hooks.map((h) => ({ ...h, command: h.command.replace("/hook/activity", "/hook/posttooluse") })),
+};
+
+const mcpHooks = (gateSeconds: number) => ({
+  PermissionRequest: [mcpGate(gateSeconds)],
+  PostToolUse: [mcpDone],
+  PostToolUseFailure: [mcpDone],
+});
+
+const supervisedMcp = mcpHooks(590);
+const autonomousMcp = mcpHooks(
+  Math.max(24 * 60 * 60, Math.ceil(CONFIG.autonomous.permissionTimeoutMs / 1000) + 60 * 60),
+);
+
+// An entry of its own rather than more names on `report`'s matcher: a `.` or
+// `*` anywhere turns the whole matcher into an unanchored regex, under which
+// `Task` also matches `TaskCreate`.
+const mcpReport = { ...report, matcher: MCP_TOOLS };
+
 const common = {
   // When the agent ends its turn, tell the daemon so the pane shows "Your turn"
   // (DRY-18). Fire-and-forget: never block the agent from stopping. No matcher
@@ -222,9 +281,9 @@ export const CLAUDE_SETTINGS_PATH_AUTONOMOUS = path.join(
 
 fs.writeFileSync(
   CLAUDE_SETTINGS_PATH,
-  JSON.stringify({ hooks: { PreToolUse: [gate], ...common } }, null, 2),
+  JSON.stringify({ hooks: { PreToolUse: [gate], ...supervisedMcp, ...common } }, null, 2),
 );
 fs.writeFileSync(
   CLAUDE_SETTINGS_PATH_AUTONOMOUS,
-  JSON.stringify({ hooks: { PreToolUse: [gate, report], ...common } }, null, 2),
+  JSON.stringify({ hooks: { PreToolUse: [gate, report, mcpReport], ...autonomousMcp, ...common } }, null, 2),
 );
