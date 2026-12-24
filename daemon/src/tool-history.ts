@@ -197,6 +197,10 @@ export class ToolHistory {
     }
   }
 
+  has(id: string): boolean {
+    return this.calls.some((c) => c.id === id);
+  }
+
   /** Oldest first, for disk. */
   entries(): ToolCall[] {
     return this.calls;
@@ -221,8 +225,10 @@ export class ToolHistory {
     const target = toolTarget(name, input);
     const known = plainName(toolUseId);
     const print = createHash("sha256").update(JSON.stringify(input) ?? "").digest("hex");
+    // "Always allow" answers a gate before there is one, so it lands as approved.
+    const gating = state === "waiting" || decidedBy === "always-allow";
     const reported = (c: ToolCall): boolean =>
-      state === "waiting" && c.state === "ungated" && c.tool === name && this.prints.get(c) === print;
+      gating && c.state === "ungated" && c.tool === name && this.prints.get(c) === print;
     const existing = known
       ? this.calls.find((c) => c.id === known)
       : ([...this.calls].reverse().find(reported) ??

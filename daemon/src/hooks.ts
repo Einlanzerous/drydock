@@ -177,9 +177,10 @@ const report = {
 // hears about that one.
 
 /**
- * The daemon reads this hook's connection closing as "the CLI gave up on it",
- * so curl must outlast the gate it holds, which on an unattended run is far
- * longer than `-m 590`.
+ * The daemon reads this hook's connection closing as "the CLI gave up on it", so
+ * on an unattended run the hook must never run out first. Matching the gate's
+ * timeout is not enough: the CLI counts from the first POST, while a restarted
+ * daemon starts the gate's timer again.
  */
 const mcpGate = (seconds: number) => ({
   matcher: MCP_TOOLS,
@@ -208,7 +209,9 @@ const mcpHooks = (gateSeconds: number) => ({
 });
 
 const supervisedMcp = mcpHooks(590);
-const autonomousMcp = mcpHooks(Math.max(590, Math.ceil(CONFIG.autonomous.permissionTimeoutMs / 1000) + 30));
+const autonomousMcp = mcpHooks(
+  Math.max(24 * 60 * 60, Math.ceil(CONFIG.autonomous.permissionTimeoutMs / 1000) + 60 * 60),
+);
 
 // An entry of its own rather than more names on `report`'s matcher: a `.` or
 // `*` anywhere turns the whole matcher into an unanchored regex, under which

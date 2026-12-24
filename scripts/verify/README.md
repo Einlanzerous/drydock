@@ -2919,7 +2919,7 @@ CLI. Sections 5-9 drive a real `claude` (haiku, a few short turns) against
 `stub-mcp.mts`; `STUB_ONLY=1` skips them. `REAL_CWD` must be a directory the CLI
 already trusts, and it defaults to this checkout.
 
-**37 passed** is the full run, **22** with `STUB_ONLY=1`.
+**40 passed** is the full run, **25** with `STUB_ONLY=1`.
 
 ### Making sure this one still discriminates
 
@@ -2931,7 +2931,7 @@ ln -s "$PWD/node_modules" /tmp/d113-base/node_modules
 ln -s "$PWD/daemon/node_modules" /tmp/d113-base/daemon/node_modules
 ```
 
-**8 passed, 29 failed**. The eight are the negatives (nothing is asked, the tool
+**8 passed, 32 failed**. The eight are the negatives (nothing is asked, the tool
 never runs) and the two things the CLI does by itself.
 
 One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`, with
@@ -2943,5 +2943,8 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`, with
 | a closed connection is ignored | 2 |
 | `dontAsk` is treated like any mode | 1 |
 | the gate's `curl` stays at `-m 590` | 1 |
-| a gate does not take over the reported row | 1 |
-| `abandonGate` ignores the input | 1 |
+| the hook's lifetime follows the gate timeout | 1 |
+| a gate does not take over the reported row | 2 |
+| an always-allowed call does not take it over | 1 |
+| `callFinished` ignores `tool_use_id` | 1 |
+| `callFinished` ignores the input | 1 |

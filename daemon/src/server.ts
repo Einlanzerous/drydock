@@ -1799,7 +1799,7 @@ const server = http.createServer(async (req, res) => {
       // The call ran (or failed), so whatever gate it had was answered in the
       // terminal, where the daemon hears nothing else.
       if (pathname === "/hook/posttooluse") {
-        session.abandonGate(tool, input);
+        session.callFinished(tool, input, body.tool_use_id);
         return send(res, 200, {});
       }
       session.noteActivity(tool, input);
@@ -1810,10 +1810,13 @@ const server = http.createServer(async (req, res) => {
       if (body.permission_mode === "dontAsk") return send(res, 200, {});
       // Closed before we answered: the CLI killed the hook because the question
       // was rejected in the terminal, or the turn was interrupted.
+      let requestId: string | undefined;
       res.on("close", () => {
-        if (!res.writableFinished) session.abandonGate(tool, input);
+        if (!res.writableFinished && requestId) session.abandonGate(requestId);
       });
-      const outcome = await session.requestPermission(tool, input);
+      const outcome = await session.requestPermission(tool, input, undefined, (id) => {
+        requestId = id;
+      });
       if (outcome.decision === "timeout") {
         return send(res, 200, {}); // the CLI's own dialog is still up
       }

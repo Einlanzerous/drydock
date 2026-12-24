@@ -177,9 +177,9 @@ function attach(id: string) {
     seen,
     ready: new Promise((resolve) => (ws.onopen = resolve)),
     input: (data: string) => ws.send(JSON.stringify({ type: "input", data })),
-    answer: async (id: string, decision: string) => {
+    answer: async (id: string, decision: string, always = false) => {
       await until(async () => seen.requestId !== "");
-      await post(`${api}/api/sessions/${id}/permission`, { requestId: seen.requestId, decision });
+      await post(`${api}/api/sessions/${id}/permission`, { requestId: seen.requestId, decision, always });
     },
     close: () => ws.close(),
   };
@@ -346,6 +346,40 @@ async function stubTier(): Promise<void> {
     check("and a handoff is written", (await until(async () => (await info(id))?.handoff)) !== undefined);
   }
 
+  {
+    const id = await spawn({ autonomous: true });
+    const window = attach(id);
+    await window.ready;
+    const first = await ask(id, "twin", {});
+    await opens(id);
+    const firstAsked = window.seen.requestId;
+    await fire(id, "PreToolUse", TOOL, { note: "twin" }, { tool_use_id: "toolu_twin2" }).done;
+    const second = fire(id, "PermissionRequest", TOOL, { note: "twin" });
+    await until(async () => (await gates(id)) === 2 && window.seen.requestId !== firstAsked);
+    await window.answer(id, "allow");
+    await second.done;
+    await fire(id, "PostToolUse", TOOL, { note: "twin" }, { tool_use_id: "toolu_twin2" }).done;
+    check("one of two identical calls finishing leaves the other's gate", (await gates(id)) === 1);
+    if (first.process.pid && first.process.exitCode === null) process.kill(-first.process.pid, "SIGKILL");
+    await closes(id);
+
+    window.seen.requestId = "";
+    const always = await ask(id, "one");
+    await opens(id);
+    await window.answer(id, "allow", true);
+    await always.done;
+    const before = (await rows(id)).length;
+    const again = await (await ask(id, "two")).done;
+    const list = await rows(id);
+    check(
+      "an always-allowed call is one row too",
+      decision(again).behavior === "allow" && list.length === before + 1 && list[0].id === "toolu_two" && list[0].decidedBy === "always-allow",
+      JSON.stringify(list.slice(0, 2)),
+    );
+    window.close();
+    await kill(id);
+  }
+
   console.log("\n3. a gate held across a daemon restart");
   {
     const id = await spawn();
@@ -362,15 +396,26 @@ async function stubTier(): Promise<void> {
     window.close();
     await kill(id);
   }
+  {
+    const id = await spawn({ autonomous: true });
+    const held = fire(id, "PermissionRequest", TOOL, { note: "alone" });
+    await opens(id);
+    await stop(daemon);
+    daemon = await start(true, GATE_MS);
+    const failed = await until(async () => (await info(id))?.failure, 12_000);
+    check("and an unattended one, unanswered, still fails the run", failed?.reason.includes(TOOL) === true, failed?.reason ?? "no failure");
+    await held.done;
+  }
 
   await stop(daemon);
-  console.log("\n4. the hook outlasts an hour-long gate");
+  console.log("\n4. the hook outlasts any unattended gate");
   {
-    daemon = await start(true, GATE_MS, 60 * 60 * 1000);
+    // A short timeout: the lifetime must not shrink with it.
+    daemon = await start(true, GATE_MS);
     const id = await spawn({ autonomous: true });
     const hook = (settingsOf(id).hooks.PermissionRequest ?? [])[0]?.hooks[0];
     const maxTime = Number(/ -m (\d+) /.exec(hook?.command ?? "")?.[1] ?? 0);
-    check("curl waits past the gate, and the CLI past curl", maxTime > 60 * 60 && (hook?.timeout ?? 0) > maxTime, `-m ${maxTime}`);
+    check("curl waits a day, and the CLI longer than curl", maxTime >= 24 * 60 * 60 && (hook?.timeout ?? 0) > maxTime, `-m ${maxTime}`);
     await kill(id);
     await stop(daemon);
   }

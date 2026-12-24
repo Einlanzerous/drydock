@@ -30,12 +30,16 @@ A gate settled this way is recorded `unanswered`: Drydock decided nothing.
    `allow` there, as the PreToolUse route does for hands-off modes, would grant
    what the user's mode withholds. It returns nothing.
 2. **The hook must outlast the gate.** A closed connection is read as "the CLI
-   gave up", so `curl -m` is set past the unattended timeout, not at 590.
+   gave up", and that clears the gate's timer. So the unattended hook lives a
+   day, not the gate's timeout: the CLI counts from the first POST, while a
+   restarted daemon starts the timer again.
 3. **Any regex character makes a whole matcher a regex, unanchored.** `Task`
    then matches `TaskCreate`, hence a separate entry for `^mcp__`.
 
 ## What it does not cover
 
+- A supervised session has no `tool_use_id` for its gate, so of two identical
+  calls, one finishing can close the other's card. The CLI's dialog stays.
 - A CLI started before this has the old settings and is not gated for MCP.
 - While a gate is open the CLI's dialog is up too, so typing into the terminal
   answers it.
