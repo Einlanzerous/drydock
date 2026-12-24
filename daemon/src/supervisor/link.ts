@@ -40,6 +40,12 @@ const RECONNECT_DELAY_MS = 200;
 
 export class ProtocolMismatch extends Error {}
 
+/** The other end went away mid-handshake, as opposed to answering badly (DRY-125). */
+export class ConnectionDropped extends Error {}
+
+/** What a write or a read reports once the peer has closed. */
+const DROP_CODES = new Set(["EPIPE", "ECONNRESET"]);
+
 export class SupervisorLink {
   private socket!: net.Socket;
   private reader!: FrameReader;
@@ -139,7 +145,8 @@ export class SupervisorLink {
     // PTY, but it must still not die for a reason this trivial.
     socket.on("error", (err) => {
       log.warn("supervisor socket error", { id: this.id, err: String(err) });
-      this.fail(err instanceof Error ? err : new Error(String(err)));
+      const code = (err as NodeJS.ErrnoException).code ?? "";
+      this.fail(DROP_CODES.has(code) ? new ConnectionDropped(String(err)) : err);
     });
     // Armed for EVERY connection, not just the first. `open()` used to own this
     // timer, which left the reconnect path with none: a supervisor that accepts
@@ -148,7 +155,7 @@ export class SupervisorLink {
     this.armHandshake(socket);
     socket.on("close", () => {
       // Only meaningful while a handshake is outstanding; a no-op afterwards.
-      this.fail(new Error("supervisor closed the connection during handshake"));
+      this.fail(new ConnectionDropped("supervisor closed the connection during handshake"));
       if (this.ended || this.disposed) return;
       // A link whose FIRST handshake never completed has no session behind it
       // yet — open()'s caller is already rejecting and will dispose. Recovering
@@ -259,6 +266,9 @@ export class SupervisorLink {
       if (pid === undefined || !alive(pid)) break;
       const attempt = ++this.recoverAttempts;
       await delay(RECONNECT_DELAY_MS * attempt);
+      // Disposed while we waited, as a boot handshake that dropped is. Attaching
+      // now would leave a client nobody reads, buffering for good (DRY-125).
+      if (this.disposed) return;
       try {
         const socket = await dial(sessionPaths(this.id).sock);
         this.attach(socket);

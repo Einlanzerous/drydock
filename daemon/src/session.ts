@@ -1178,6 +1178,14 @@ export class PtySession {
     // boot re-derive an ending it already handled — a second handoff document,
     // a second tracker comment — so the invariant is: an exit record still on
     // disk at boot means, and only means, that nobody was home when it ended.
+    this.forgetFiles();
+  }
+
+  /**
+   * Drop this session's index files for good. The flag is what stops something
+   * that settles later, a run-end comment landing, writing one back (DRY-125).
+   */
+  forgetFiles(): void {
     this.forgotten = true;
     forget(this.id);
   }

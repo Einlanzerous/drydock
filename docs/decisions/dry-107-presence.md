@@ -47,8 +47,6 @@ Sessions with no ticket, plain shells and a workspace's zsh say nothing.
   the next turn ends. The desk has the same gap.
 - A supervisor that vanished (a killed host) sends no `done`. Switchyard calls the
   session silent after three minutes.
-- A session that ends in the moment the daemon boots can be skipped until the next
-  boot, `done` included (DRY-125).
 - A `done` still being retried when the daemon stops is lost, with the same result.
 
 ## Verify

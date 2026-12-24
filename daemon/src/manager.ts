@@ -1,7 +1,7 @@
 import { log } from "./log.js";
 import type { SessionHistoryRecorder } from "./history.js";
 import { forget, listMeta, readExitRecord, readScrollback } from "./sessions-dir.js";
-import { ProtocolMismatch, SupervisorLink } from "./supervisor/link.js";
+import { ConnectionDropped, ProtocolMismatch, SupervisorLink } from "./supervisor/link.js";
 import type { SessionMeta } from "./supervisor/wire.js";
 import {
   PtySession,
@@ -197,7 +197,15 @@ export class SessionManager {
    */
   private async reclaim(meta: SessionMeta): Promise<PtySession | undefined> {
     try {
-      const link = await SupervisorLink.connect(meta.id);
+      let link: SupervisorLink | undefined;
+      try {
+        link = await SupervisorLink.connect(meta.id);
+      } catch (err) {
+        // A supervisor on its way out drops whoever dials it, having written its
+        // exit record first: with one, the child is over (DRY-125). Without one it
+        // may only have dropped us, so its files stay.
+        if (!(err instanceof ConnectionDropped) || !readExitRecord(meta.id)) throw err;
+      }
       if (link) {
         const session = PtySession.adopt(meta, link, ...this.listeners());
         // Somebody killed this before we went down, and the child evidently
@@ -305,7 +313,7 @@ export class SessionManager {
       // (DRY-56's tombstones are the surface that changes this.)
       session.announceMissedEnding();
       this.emitPresence(session);
-      forget(meta.id);
+      session.forgetFiles();
       return undefined;
     } catch (err) {
       // Defence in depth. A build mismatch is normally caught a layer earlier,

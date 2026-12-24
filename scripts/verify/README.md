@@ -3210,8 +3210,8 @@ adopted.
 with a throwaway `DRYDOCK_DATABASE_URL` in it the count is the same.
 
 Section 4 waits for the ended sessions' sockets to go before it starts the next
-daemon. Without that the daemon may adopt them as running, which is another path,
-or skip them (DRY-125).
+daemon. Without that the daemon may adopt them as running, which is another path.
+`boot-during-exit.mts` is the one that boots inside that window.
 
 ### Making sure this one still discriminates
 
@@ -3243,3 +3243,37 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 | 401, 403 and 404 do not stop a session's reports | 3 |
 | a report may take a minute | 4 |
 | `/healthz` counts presence failures | 1 |
+
+## boot-during-exit.mts (DRY-125)
+
+A daemon that boots while a supervisor is on its way out writes that ending down:
+handoff, comment, `done`, index files gone. One that meets a supervisor which is
+alive but drops it, or answers badly, leaves its files alone. Starts its own
+daemons on :4710 (`PORT` overrides) and a stub tracker on the port after it.
+Linux only. Run it when touching `reclaim`, `supervisor/link.ts` or how a
+supervisor exits.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/boot-during-exit.mts)
+```
+
+**55 passed**, in about ten seconds. Three real supervisors are SIGSTOPped inside
+their last 250 ms and resumed once the new daemon has dialled them, so nothing
+depends on timing luck. The rest are stand-in sockets beside hand-written index
+files. The history entry is not covered: it needs a database.
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT` against the unpatched daemon (`6c4dc35`): **25 passed, 30 failed**.
+
+One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
+
+| mutation | fails |
+|---|---|
+| any connect error goes on to the record, if there is one | 6 |
+| a drop goes on without a record | 5 |
+| every connect error goes on | 14 |
+| a clean close is not counted as a drop | 8 |
+| EPIPE and ECONNRESET are not counted as drops | 21 |
+| a disposed link still redials | 1 |
+| `forget()` in place of `forgetFiles()` | 6 |
