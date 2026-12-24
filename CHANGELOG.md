@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.11.0](https://github.com/Einlanzerous/drydock/compare/v1.10.3...v1.11.0) (2026-12-24)
+
+
+### Features
+
+* **daemon:** keep a session's tool-call history and report its model (DRY-110) ([#100](https://github.com/Einlanzerous/drydock/issues/100)) ([c355bf0](https://github.com/Einlanzerous/drydock/commit/c355bf0f75abc0f551748f72ac9b10dcb5cf96e2))
+* **web:** link straight to a session without moving the desk (DRY-108) ([#101](https://github.com/Einlanzerous/drydock/issues/101)) ([dfca754](https://github.com/Einlanzerous/drydock/commit/dfca754be67eab1c00b08d447650fb87738d270a))
+
 ## [1.10.3](https://github.com/Einlanzerous/drydock/compare/v1.10.2...v1.10.3) (2026-11-23)
 
 
