@@ -2376,6 +2376,22 @@ in the same round that does not (`the heading rendered as a heading at all`
 guards the font-size comparison beside it, which reads 0 vs 0 when nothing
 rendered).
 
+## A subagent's caption (DRY-115)
+
+`agent-caption.mts` holds down that a hook naming `Agent` or `Task` puts the
+subagent's description on the rail, and that the autonomous report matcher names
+both. It starts its own daemon on :4423 and bills nothing. Run it when touching
+`describeToolCall` in `daemon/src/session.ts` or `REPORTED_TOOLS` in `hooks.ts`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/agent-caption.mts)   # 6 passed, 0 failed
+```
+
+**Make it fail:** `DAEMON_ROOT=<checkout of 1.11.0>`: **3 passed, 3 failed**.
+
+A new name for a tool would not show up here: it was found by watching a real
+run's `activity`.
+
 ## Status toasts (DRY-100)
 
 The desk's four status surfaces — the poll's error, a failed action, a
