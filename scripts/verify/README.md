@@ -3277,3 +3277,39 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 | EPIPE and ECONNRESET are not counted as drops | 21 |
 | a disposed link still redials | 1 |
 | `forget()` in place of `forgetFiles()` | 6 |
+
+## early-hooks.mts (DRY-124)
+
+A hook fired while its session is still being spawned waits and is then answered,
+on every `/hook/*` route. Nothing shows the session meanwhile, an id nobody is
+spawning is answered at once, a wrong key is still refused, and a client that
+leaves, an agent that exits and a spawn that fails leave no gate and no waiter.
+Starts its own daemon on :4700 (`PORT` overrides) and a stub tracker on the port
+after it. Linux only. Run it when touching `SessionManager.create`, a `/hook/*`
+route or `askUntilClosed`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/early-hooks.mts)
+```
+
+**49 passed**, in about ten seconds. A preload holds each supervisor's `listen`,
+so the spawn cannot finish while the stand-in `claude` runs the real hook
+commands. A `curl` shim traces them, which is how the quiet hooks' status is
+read. For the exit cases the daemon is also SIGSTOPped, so the exit is waiting
+for it when it attaches.
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT` against the unpatched daemon (`3ff0daa`): **28 passed, 21 failed**.
+
+One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
+
+| mutation | fails |
+|---|---|
+| `whenRegistered` does not wait | 21 |
+| any id waits for every spawn under way | 1 |
+| the gate routes look the session up before reading the body | 1 |
+| a failed spawn does not release its waiters | 3 |
+| a gate is raised for an agent that has exited | 4 |
+| a gate is left up for a hook that has gone | 2 |
+| `sessionstart` does not wait | 4 |

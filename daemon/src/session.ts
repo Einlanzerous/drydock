@@ -727,6 +727,7 @@ export class PtySession {
 
   /** Start a new session under its own detached supervisor. */
   static async spawn(
+    id: string,
     opts: SpawnOptions,
     notifyGate: GateNotifier = () => {},
     notifyRunEnd: RunEndNotifier = () => {},
@@ -734,7 +735,6 @@ export class PtySession {
     notifyTool: ToolNotifier = () => {},
     notifyPresence: PresenceNotifier = () => {},
   ): Promise<PtySession> {
-    const id = randomUUID();
     assertSocketPathFits(id);
     const command = opts.command;
     const args = opts.args ?? [];
