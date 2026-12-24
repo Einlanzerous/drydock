@@ -221,8 +221,8 @@ export interface ToolHistoryResponse {
   cap: number;
   /**
    * What this session's hooks report, so a short list is not read as a quiet
-   * agent. `gated`: only Bash, edits, writes, WebFetch and MCP calls that
-   * prompted. `reported`: those plus reads, searches, subagents and allowed MCP
+   * agent. `gated`: only Bash, edits, writes, WebFetch and any other call
+   * that prompted. `reported`: those plus reads, searches, subagents and allowed MCP
    * calls (autonomous runs). `none`: not a Claude Code session.
    */
   coverage: "gated" | "reported" | "none";

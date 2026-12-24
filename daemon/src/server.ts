@@ -1732,8 +1732,8 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // --- PermissionRequest and PostToolUse hook endpoints (DRY-113) ---
-    // MCP tools only (hooks.ts). The CLI runs PermissionRequest when it is about
+    // --- PermissionRequest and PostToolUse hook endpoints (DRY-113, DRY-119) ---
+    // Every tool the PreToolUse gate leaves out (hooks.ts). The CLI runs PermissionRequest when it is about
     // to ask, so a call the user's rules already allow never raises a gate.
     if (
       (pathname === "/hook/permissionrequest" || pathname === "/hook/posttooluse") &&
@@ -1772,7 +1772,8 @@ const server = http.createServer(async (req, res) => {
           hookEventName: "PermissionRequest",
           decision:
             outcome.decision === "allow"
-              ? { behavior: "allow" }
+              ? // The CLI ignores a bare allow for a plan and keeps asking (DRY-119).
+                { behavior: "allow", ...(tool === "ExitPlanMode" ? { updatedInput: input } : {}) }
               : { behavior: "deny", message: outcome.reason?.trim() || "Denied in Drydock" },
         },
       });

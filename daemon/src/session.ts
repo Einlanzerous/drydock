@@ -1606,6 +1606,8 @@ export class PtySession {
    * terminal (DRY-113). A listed `tool_use_id` names its row exactly, which
    * keeps one of two identical calls from closing the other's gate. A supervised
    * session reports no call ahead of its gate, so there the input has to do.
+   * Not for a plan: the CLI reports it finished with an empty input (DRY-119),
+   * and only one can be open.
    */
   callFinished(tool: string, input: unknown, toolUseId: unknown): void {
     const listed = typeof toolUseId === "string" && this.tools.has(toolUseId);
@@ -1613,7 +1615,7 @@ export class PtySession {
     for (const [requestId, gate] of this.pending) {
       const same = listed
         ? gate.callId === toolUseId
-        : gate.tool === tool && JSON.stringify(gate.input) === asked;
+        : gate.tool === tool && (tool === "ExitPlanMode" || JSON.stringify(gate.input) === asked);
       if (same) return this.abandonGate(requestId);
     }
   }
@@ -1638,9 +1640,10 @@ export class PtySession {
    * run-end subscribers — a handoff document and a tracker comment.
    *
    * Returns that reason, for the caller to answer the hook with. The kill is
-   * deferred by a beat so the response actually reaches the CLI first: the denial reason is written into the transcript that the
-   * handoff document is made of, which is the difference between "the run
-   * failed" and "the run failed, and here is the sentence explaining why".
+   * deferred by a beat so the response actually reaches the CLI first: the
+   * denial reason is written into the transcript that the handoff document is
+   * made of, which is the difference between "the run failed" and "the run
+   * failed, and here is the sentence explaining why".
    */
   private failUnanswered(tool: string): string {
     // Minutes normally, seconds when the timeout is short — a test harness (or
