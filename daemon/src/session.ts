@@ -6,6 +6,7 @@ import { Backlog } from "./backlog.js";
 import { CONFIG } from "./config.js";
 import { CLAUDE_SETTINGS_PATH, CLAUDE_SETTINGS_PATH_AUTONOMOUS } from "./hooks.js";
 import { log } from "./log.js";
+import { cliPermissionMode } from "./config.js";
 import {
   assertSocketPathFits,
   forget,
@@ -270,11 +271,9 @@ function resolveSpawn(
     // Autonomous runs get the settings file that also reports activity, so the
     // rail's action line has a source; supervised sessions don't pay for it.
     const settings = autonomous ? CLAUDE_SETTINGS_PATH_AUTONOMOUS : CLAUDE_SETTINGS_PATH;
-    // `manual` is passed by OMITTING the flag: it IS the CLI's no-flag default
-    // (a bare `claude` reports "manual mode on"), so the safe posture stays the
-    // exact command line that shipped rather than one that depends on the CLI
-    // keeping that spelling.
-    const modeArgs = mode === "manual" ? [] : ["--permission-mode", mode];
+    // Named even for `manual`, so the host's CLI settings can't loosen a run
+    // (DRY-112). Ahead of `args`, so a caller's own flag still wins.
+    const modeArgs = ["--permission-mode", cliPermissionMode(mode)];
     return { file: "claude", args: ["--settings", settings, ...modeArgs, ...args] };
   }
   return { file: command, args };
@@ -489,6 +488,7 @@ export class PtySession {
   /** Recent tool calls and the model the CLI last named (DRY-110). */
   private readonly tools = new ToolHistory();
   private model?: string;
+  private readonly reportedModes = new Set<string>();
   /**
    * Tools this run has been told to stop asking about ("Always allow Bash",
    * deferred here from DRY-50). Session-scoped AND tool-scoped, held in memory
@@ -1261,6 +1261,24 @@ export class PtySession {
     if (!call) return;
     this.saveTools();
     this.notifyTool(this, call);
+  }
+
+  /**
+   * Say so when a hook reports a permission mode this run was not started with
+   * (DRY-112). The daemon still goes by the hook, because that is the mode the
+   * CLI is really in (a person can change it in the terminal), so the log is
+   * where a run labelled `manual` that no longer asks shows up. Once per mode.
+   */
+  noteReportedMode(reported: unknown): void {
+    if (typeof reported !== "string" || !reported) return;
+    const started = cliPermissionMode(this.permissionMode);
+    if (reported === started || this.reportedModes.has(reported)) return;
+    this.reportedModes.add(reported);
+    log.warn("agent reports a permission mode it was not started with", {
+      id: this.id,
+      started,
+      reported,
+    });
   }
 
   /** The model a hook just named. Kept until another one is. */

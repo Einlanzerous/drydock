@@ -2466,6 +2466,27 @@ when the toast has gone, so the "…none did when it went" checks fail too). The
 real tree is 0. Restore both files and confirm with a checksum before committing —
 a mutation left in the tree ships.
 
+## The mode an agent is started in (DRY-112)
+
+`permission-mode.mts` holds down that every `claude` is started with
+`--permission-mode`, `manual` as `default`: on a stand-in host whose own default
+is `auto`, a `manual` run gates its first Bash or Write, supervised and
+unattended; the other modes are unchanged; and a hook reporting another mode is
+logged once. It starts its own daemon on :4422 and bills nothing. Run it when
+touching `resolveSpawn` or `noteReportedMode` in `daemon/src/session.ts`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/permission-mode.mts)   # 31 passed, 0 failed
+```
+
+**Make it fail:** `DAEMON_ROOT=<checkout of 1.11.0>` (the archive-and-symlink
+recipe under DRY-110 below): **11 passed, 20 failed**.
+
+A stand-in cannot show that the real CLI takes the spelling. That was checked by
+hand with `claude` 2.1.345 and 2.1.357, supervised and unattended: run one
+`manual` session with an `echo` prompt on a throwaway daemon and look for
+`pendingPermissions: 1`. Repeat it if the CLI renames its modes.
+
 ## A link to one session (DRY-108)
 
 `session-link.mts` holds down `<shell>#session=<id>`: it opens the session on a

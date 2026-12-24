@@ -288,6 +288,7 @@ function noteFromHook(session: PtySession | undefined, body: unknown): void {
   // Claude Code names its model on PreToolUse and Stop; its SessionStart may
   // not (DRY-110). Whichever arrives keeps it current across a `/model`.
   session.noteModel(hookModel(body));
+  session.noteReportedMode((body as { permission_mode?: unknown } | null | undefined)?.permission_mode);
   const agentId = (body as { session_id?: unknown } | null | undefined)?.session_id;
   if (typeof agentId === "string" && agentId) {
     history.noteAgentSessionId(session, agentId);
