@@ -17,6 +17,8 @@ const props = defineProps<{
   /** Centered glowing badge in the bar, e.g. "Your turn" when the agent yields. */
   statusTag?: string;
   dragging: boolean;
+  /** What the minimize control does, where that isn't docking (DRY-108). */
+  minimizeTitle?: string;
 }>();
 const emit = defineEmits<{
   (e: "focus"): void;
@@ -79,7 +81,7 @@ const grab = computed(() => (props.layout === "float" ? "grab" : "default"));
       <div class="grow"></div>
       <button
         class="ctl"
-        title="Minimize to dock (keeps running)"
+        :title="minimizeTitle ?? 'Minimize to dock (keeps running)'"
         @mousedown.stop
         @click="emit('minimize')"
       >

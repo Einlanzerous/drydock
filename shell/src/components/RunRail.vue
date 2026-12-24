@@ -82,6 +82,8 @@ const props = defineProps<{
    * `gateRoom`.
    */
   deskHeight: number;
+  /** A session link's gated run (DRY-108): put its gate in the panel. */
+  wantedGate: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -90,6 +92,7 @@ const emit = defineEmits<{
   (e: "dismiss", sessionId: string): void;
   (e: "restore", winId: string): void;
   (e: "focus", sessionId: string): void;
+  (e: "gate-shown"): void;
 }>();
 
 // --- clock ------------------------------------------------------------------
@@ -354,6 +357,21 @@ function densityFor(card: Card): "full" | "compact" | "tile" {
 // jumping straight into a window: "open it" would hide a state change you
 // should make on purpose, since one of the two options ends autonomy for good.
 const chooser = ref<string | null>(null);
+
+// The gate stream and the session poll are separate transports, so a link's gate
+// may not be here yet when it is asked for (DRY-108). Acted on once, so the
+// queue can still be worked through afterwards.
+watch(
+  () => [props.wantedGate, panelGates.value] as const,
+  ([wanted, gates]) => {
+    const i = gates.findIndex((g) => g.sessionId === wanted);
+    if (i < 0) return;
+    panelIndex.value = i;
+    chooser.value = null;
+    emit("gate-shown");
+  },
+  { immediate: true },
+);
 
 /**
  * The panel's width, in px (DRY-73). The single source of truth: it is written
