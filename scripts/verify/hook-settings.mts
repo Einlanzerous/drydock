@@ -269,9 +269,42 @@ async function separation(): Promise<void> {
   await stop(a);
 }
 
+/** DRY-48's fault must stay a report, not become a daemon that never answers. */
+async function unwritable(): Promise<void> {
+  console.log("\n3. a sessions dir that cannot be written");
+  const sessions = dirFor("locked");
+  fs.mkdirSync(sessions);
+  fs.chmodSync(sessions, 0o000);
+  try {
+    const d = await start(ROOT, sessions);
+    const ready = await fetch(`${api(d)}/readyz`);
+    check("the daemon boots and reports it", ready.status === 503, ready.status);
+    await stop(d);
+  } catch (err) {
+    check("the daemon boots and reports it", false, (err as Error).message);
+  }
+  fs.chmodSync(sessions, 0o700);
+
+  // The first boot after the upgrade: a live agent, and no hooks/ yet.
+  let d = await start(ROOT, sessions);
+  const id = await spawn(d);
+  await stop(d);
+  fs.rmSync(`${sessions}hooks`, { recursive: true, force: true });
+  fs.chmodSync(sessions, 0o500);
+  try {
+    d = await start(ROOT, sessions);
+    check("with a live agent it still adopts it", (await info(d, id))?.status === "running");
+    await kill(d, id);
+    await stop(d);
+  } catch (err) {
+    check("with a live agent it still adopts it", false, (err as Error).message);
+  }
+  fs.chmodSync(sessions, 0o700);
+}
+
 async function upgrade(base: string): Promise<void> {
   const sessions = dirFor("up");
-  console.log("\n3. an upgrade, with agents from the old daemon running");
+  console.log("\n4. an upgrade, with agents from the old daemon running");
   let d = await start(base, sessions);
   const old = [await spawn(d), await spawn(d, { autonomous: true })];
   const oldPaths = old.map((id) => settingsPath(d, id));
@@ -293,7 +326,7 @@ async function upgrade(base: string): Promise<void> {
   check("a new one starts from the daemon's own", freshPaths.every((p) => p.startsWith(`${sessions}hooks/`)), freshPaths[0]);
   check("with coverage read the same way", (await coverage(d, fresh[0])) === "gated" && (await coverage(d, fresh[1])) === "reported");
 
-  console.log("\n4. a rollback, then forward again");
+  console.log("\n5. a rollback, then forward again");
   const freshStamps = freshPaths.map(stamp);
   await stop(d);
   d = await start(base, sessions);
@@ -310,7 +343,7 @@ async function upgrade(base: string): Promise<void> {
 
 /** A real CLI reads the file itself, so only it can say the hooks survived. */
 async function realTier(base: string): Promise<void> {
-  console.log("\n5. real CLI: started by the old daemon, gated by the new one");
+  console.log("\n6. real CLI: started by the old daemon, gated by the new one");
   const sessions = dirFor("real");
   const turn = async (d: Daemon, id: string, name: string): Promise<boolean> => {
     const marker = `${VERIFY}/${name}`;
@@ -351,9 +384,11 @@ async function realTier(base: string): Promise<void> {
 
 try {
   await separation();
+  await unwritable();
   if (BASE_ROOT) {
     await upgrade(BASE_ROOT);
-    if (!STUB_ONLY) await realTier(BASE_ROOT);
+    if (STUB_ONLY) skip("real CLI", "STUB_ONLY=1");
+    else await realTier(BASE_ROOT);
   } else {
     skip("upgrade, rollback and real CLI", "BASE_ROOT is not set");
   }

@@ -2920,16 +2920,16 @@ ln -s "$PWD/daemon/node_modules" /tmp/d114-base/daemon/node_modules
 (cd daemon && BASE_ROOT=/tmp/d114-base node --import tsx ../scripts/verify/hook-settings.mts)
 ```
 
-Section 5 drives a real `claude` (haiku, three short turns) from the old daemon
+Section 6 drives a real `claude` (haiku, three short turns) from the old daemon
 into the new one; `STUB_ONLY=1` skips it. `REAL_CWD` must be a directory the CLI
 already trusts, and it defaults to this checkout. Without `BASE_ROOT`, sections
-3 to 5 SKIP.
+4 to 6 SKIP.
 
-**23 passed** is the full run.
+**25 passed** is the full run.
 
 ### Making sure this one still discriminates
 
-`DAEMON_ROOT=/tmp/d114-base BASE_ROOT=/tmp/d114-base`: **16 passed, 7 failed**. The files are rewritten or in the
+`DAEMON_ROOT=/tmp/d114-base BASE_ROOT=/tmp/d114-base`: **18 passed, 7 failed**. The files are rewritten or in the
 wrong place; the gates still work, as they must on both sides of the change.
 
 One mutation at a time to where `hooks.ts` puts the files, in a copy of `daemon/`
@@ -2941,3 +2941,4 @@ passed as `DAEMON_ROOT`, with `STUB_ONLY=1`:
 | directly in the sessions dir | 3 |
 | the unattended file is renamed | 2 |
 | a new directory at each boot | 2 |
+| a failed write is thrown | 2 |

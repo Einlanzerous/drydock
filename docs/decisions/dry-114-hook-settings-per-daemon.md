@@ -23,6 +23,12 @@ The old daemon writes the shared files again, as it always did, and leaves
 post them to whatever answers on the port, and keep their coverage. A route the
 old daemon lacks answers 404, which the CLI reads as no decision.
 
+## A sessions dir that cannot be written
+
+The write is logged, not thrown. It runs at import, and throwing stopped the
+daemon from booting on the very fault DRY-48 makes it report. No agent starts
+without hooks meanwhile: `claude` exits with `Settings file not found`.
+
 ## Traps
 
 1. **Not directly in the sessions dir.** Every daemon reads each `*.json` there

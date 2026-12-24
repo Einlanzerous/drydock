@@ -16,7 +16,9 @@
 // session, and no user's token is ever handed to an agent. It is deliberately
 // only good for `/hook/*` — an agent cannot use it to answer its own permission
 // gate, which is the thing it would most like to do.
-import { sessionsDir } from "./sessions-dir.js";
+import { CONFIG as HOST } from "./config.js";
+import { log } from "./log.js";
+import { expandHome } from "./repos.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -218,8 +220,25 @@ const common = {
  * Nothing here removes the old files: agents started from them are still
  * running, and a daemon that has not upgraded still writes them.
  */
-const SETTINGS_DIR = path.resolve(sessionsDir(), "hooks");
-fs.mkdirSync(SETTINGS_DIR, { recursive: true, mode: 0o700 });
+const SETTINGS_DIR = path.resolve(expandHome(HOST.sessionsDir), "hooks");
+
+/**
+ * A failed write is logged, never thrown: this runs at import, and an unwritable
+ * sessions dir is a fault the daemon stays up to report (DRY-48), with its live
+ * agents adopted. No agent starts without hooks meanwhile, because `claude`
+ * refuses a `--settings` path that does not exist.
+ */
+function writeSettings(file: string, content: string): void {
+  try {
+    fs.mkdirSync(SETTINGS_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, content);
+  } catch (err) {
+    log.error("could not write the hook settings file; new claude sessions will not start", {
+      file,
+      err: String(err),
+    });
+  }
+}
 
 /** Path passed to `claude --settings` for an ordinary supervised session. */
 export const CLAUDE_SETTINGS_PATH = path.join(SETTINGS_DIR, "drydock-claude-settings.json");
@@ -238,11 +257,11 @@ export const CLAUDE_SETTINGS_PATH_AUTONOMOUS = path.join(
   "drydock-claude-settings-autonomous.json",
 );
 
-fs.writeFileSync(
+writeSettings(
   CLAUDE_SETTINGS_PATH,
   JSON.stringify({ hooks: { PreToolUse: [gate], ...common } }, null, 2),
 );
-fs.writeFileSync(
+writeSettings(
   CLAUDE_SETTINGS_PATH_AUTONOMOUS,
   JSON.stringify({ hooks: { PreToolUse: [gate, report], ...common } }, null, 2),
 );
