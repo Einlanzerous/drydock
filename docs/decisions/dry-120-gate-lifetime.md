@@ -26,6 +26,10 @@ The daemon tells the two hooks apart by a header, `X-Drydock-Outlasts-Gate`. Wit
 it, a hook that goes away means the CLI gave up on the question, because somebody
 pressed Esc, and the run is left alone.
 
+Only `/hook/pretooluse` looks for it. Agents started between DRY-113 and this
+have a `PermissionRequest` hook that sends no header and already waits a day, so
+when that one goes away somebody was there.
+
 ## Traps
 
 1. **A day, not the gate's timeout.** The CLI counts from the first POST; a daemon

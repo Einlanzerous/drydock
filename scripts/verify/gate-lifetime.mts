@@ -220,16 +220,19 @@ const heard = (out: string): { permissionDecision?: string; permissionDecisionRe
   out ? ((JSON.parse(out) as { hookSpecificOutput?: object }).hookSpecificOutput ?? {}) : {};
 
 /**
- * The hook an agent started before DRY-120 goes on using: its settings were read
- * once, when it started. Spelled out because the daemon no longer writes it.
+ * The hooks an agent started before DRY-120 goes on using: its settings were read
+ * once, when it started. Spelled out because the daemon no longer writes them.
  */
-const OLD_HOOK: Hook = {
-  timeout: 600,
+const oldHook = (route: string, seconds: number): Hook => ({
+  timeout: seconds + 10,
   command:
-    'body=$(cat); out=$(printf %s "$body" | curl -s -m 590 -X POST "$DRYDOCK_DAEMON_URL/hook/pretooluse" ' +
+    `body=$(cat); out=$(printf %s "$body" | curl -s -m ${seconds} -X POST "$DRYDOCK_DAEMON_URL/hook/${route}" ` +
     '-H "Content-Type: application/json" -H "X-Drydock-Session: $DRYDOCK_SESSION_ID" ' +
     '-H "X-Drydock-Key: $DRYDOCK_SESSION_KEY" --data-binary @-); [ $? -eq 0 ] && printf %s "$out"',
-};
+});
+const OLD_HOOK = oldHook("pretooluse", 590);
+/** DRY-113's, for MCP calls: no header either, but it already waited a day. */
+const OLD_MCP_HOOK = oldHook("permissionrequest", 24 * 60 * 60);
 
 // --- the checks -------------------------------------------------------------
 
@@ -309,6 +312,20 @@ async function scaledPart(): Promise<void> {
     const log = fs.readFileSync(`${VERIFY}/daemon-${PORT}.log`, "utf8");
     check("and a killed one is not failed afterwards", !log.split("\n").some((l) => l.includes("went unanswered") && l.includes(killed)));
     await d.kill(taken);
+  }
+
+  {
+    const id = await d.spawn({ autonomous: true });
+    const call = await d.call(id, OLD_MCP_HOOK);
+    call.kill();
+    const closed = await until(async () => !(await d.gate(id)), 700);
+    await pastDeadline();
+    check(
+      "its MCP hook never runs out, so rejecting that call doesn't fail the run",
+      closed === true && (await d.info(id))?.status === "running" && !(await failed(id)),
+      (await failed(id)) ?? "",
+    );
+    await d.kill(id);
   }
 
   console.log("\n5. a supervised session");

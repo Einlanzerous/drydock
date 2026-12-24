@@ -1620,7 +1620,7 @@ export class PtySession {
     }
   }
 
-  /** Supervised gates stay under the CLI's hook timeout; autonomous ones don't. */
+  /** How long a gate waits. Its hook has to wait longer (`SUPERVISED_WAIT_S`, hooks.ts). */
   private permissionTimeoutMs(): number {
     return this.autonomous
       ? CONFIG.autonomous.permissionTimeoutMs
