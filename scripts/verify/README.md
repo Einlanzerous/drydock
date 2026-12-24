@@ -2466,6 +2466,66 @@ when the toast has gone, so the "…none did when it went" checks fail too). The
 real tree is 0. Restore both files and confirm with a checksum before committing —
 a mutation left in the tree ships.
 
+## A link to one session (DRY-108)
+
+`session-link.mts` holds down `<shell>#session=<id>`: it opens the session on a
+fresh browser and an open tab, through sign-in, with a waiting gate's panel open;
+gone and not-yours read the same; the run-end comment carries the link; and the
+saved desk is unchanged. Three daemons, three vites, about two minutes. Run it
+when touching `shell/src/lib/sessionLink.ts`, the link view in `App.vue`, or
+`sessionUrl` in `daemon/src/runs.ts`.
+
+The `off` daemon needs a **turned-down sweep** (the harness refuses one over 15s),
+and a Switchyard tracker pointed at the harness itself, which records the run-end
+comment. From inside a Drydock session, strip the inherited `DRYDOCK_*` first (see
+the `verify` skill).
+
+```sh
+export DRYDOCK_TEST_PASSWORD=$(openssl rand -hex 12)
+export DRYDOCK_TEST_PASSWORD_B=$(openssl rand -hex 12)   # unset to skip multi-user
+export PGPASS=$(openssl rand -hex 12)
+docker run -d --name dry108-db -e POSTGRES_PASSWORD="$PGPASS" -e POSTGRES_USER=drydock \
+  -e POSTGRES_DB=drydock -p 127.0.0.1:4415:5432 postgres:16-alpine
+
+# Teardown needs these three (verify skill): they are in every supervisor's argv.
+export VERIFY=$(mktemp -d /tmp/drydock-verify.XXXXXX)
+export OFF_SESSIONS_DIR=$VERIFY/off/ SINGLE_SESSIONS_DIR=$VERIFY/single/ MULTI_SESSIONS_DIR=$VERIFY/multi/
+
+(cd daemon && DRYDOCK_PORT=4410 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=$OFF_SESSIONS_DIR \
+   DRYDOCK_STATE_FILE=$VERIFY/off.json DRYDOCK_RUNS_ROOT=$VERIFY/runs \
+   DRYDOCK_TRACKER=switchyard DRYDOCK_SWITCHYARD_URL=http://127.0.0.1:4416 \
+   DRYDOCK_SHELL_URL=http://127.0.0.1:5410/ DRYDOCK_CLEAR_FINISHED_AFTER_MS=6000 \
+   node --import tsx src/index.ts &)
+(cd daemon && DRYDOCK_PORT=4411 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=$SINGLE_SESSIONS_DIR \
+   DRYDOCK_STATE_FILE=$VERIFY/single.json DRYDOCK_TRACKER=fixture DRYDOCK_AUTH_USER=owner \
+   DRYDOCK_AUTH_PASSWORD="$DRYDOCK_TEST_PASSWORD" node --import tsx src/index.ts &)
+(cd daemon && DRYDOCK_PORT=4412 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=$MULTI_SESSIONS_DIR \
+   DRYDOCK_TRACKER=fixture DRYDOCK_MULTI_USER=1 DRYDOCK_AUTH_USER=owner \
+   DRYDOCK_AUTH_PASSWORD="$DRYDOCK_TEST_PASSWORD" \
+   DRYDOCK_DATABASE_URL="postgres://drydock:$PGPASS@127.0.0.1:4415/drydock" \
+   node --import tsx src/index.ts &)
+(cd shell && VITE_DAEMON_URL=http://127.0.0.1:4410 bunx vite --port 5410 --strictPort &)
+(cd shell && VITE_DAEMON_URL=http://127.0.0.1:4411 bunx vite --port 5411 --strictPort &)
+(cd shell && VITE_DAEMON_URL=http://127.0.0.1:4412 bunx vite --port 5412 --strictPort &)
+
+node --import tsx scripts/verify/session-link.mts      # 87 checks, 0 failed
+```
+
+**Make it fail**, two ways, because the desk checks pass against a shell that
+opens nothing:
+
+```sh
+# 1. No links at all: put the unpatched shell back under vite. 47 of 87 fail.
+for f in shell/src/App.vue shell/src/components/{RunRail,WindowFrame}.vue; do
+  git show 43832de:$f > $f
+done
+# 2. A link that brings the session into view the obvious way. In openSessionLink,
+#    before `const winId`, add:
+#      if (win) win.minimized ? restoreWindow(win.id) : focusWindow(win.id);
+#      else watchRun(session.id);
+#    Every "the saved desk is unchanged" line for a link that opens a view fails.
+```
+
 ## Workspace store: why a proxy and not `docker stop`
 
 `docker stop` frees the port, so every connect fails instantly with
