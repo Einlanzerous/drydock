@@ -22,3 +22,7 @@ Traps:
    (no exit is left to resolve the gate). `askUntilClosed` covers both.
 4. **Only the hook routes wait.** The browser and the read and answer tokens
    learn an id from the list, which the session is not in yet.
+5. **A released hook races the history insert.** `started` is fire-and-forget
+   and the two writes use different pool connections, so the agent-id update
+   could match no row, and is only tried once. The recorder chains it on the
+   insert (found in review).

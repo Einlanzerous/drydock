@@ -10,7 +10,7 @@
 //
 // RIG — nothing to start by hand, Linux only, no real CLI or tracker:
 //   (cd daemon && node --import tsx ../scripts/verify/early-hooks.mts)
-// Daemon on :4700 (PORT), stub tracker on the port after it. About 20 seconds.
+// Daemon on :4700 (PORT), stub tracker on the port after it. About ten seconds.
 //
 // HOW TO MAKE IT FAIL (CLAUDE.md trap 5): DAEMON_ROOT=<an unpatched checkout>.
 // The README lists the measured counts.
@@ -388,6 +388,35 @@ try {
     await sleep(500);
     check("a later hook for it does not wait", late.status === 404, `HTTP ${late.status}`);
     check("and it is listed nowhere", !(await listed(h.id)) && !events.some((e) => e.includes(h.id)));
+  }
+
+  console.log("\n6. the history row, when a released hook reports the agent's id");
+  {
+    // No database: a store whose insert is slow is the whole of the race.
+    for (const key of Object.keys(process.env)) if (key.startsWith("DRYDOCK_")) delete process.env[key];
+    process.env.DRYDOCK_LOG_FILE = `${VERIFY}/recorder.log`;
+    const { SessionHistoryRecorder } = (await import(
+      path.join(ROOT, "daemon/src/history.ts")
+    )) as typeof import("../../daemon/src/history.js");
+    const rows = new Map<string, string | null>();
+    const recorder = new SessionHistoryRecorder(
+      {
+        start: async (_owner: string, row: { id: string }) => {
+          await sleep(50);
+          rows.set(row.id, null);
+        },
+        noteAgentSessionId: async (_owner: string, id: string, agent: string) => {
+          if (rows.has(id)) rows.set(id, agent);
+        },
+        prune: async () => 0,
+      } as unknown as ConstructorParameters<typeof SessionHistoryRecorder>[0],
+      "local",
+    );
+    const session = { id: "s", historyStart: () => ({ id: "s" }) } as unknown as Parameters<typeof recorder.started>[0];
+    recorder.started(session);
+    recorder.noteAgentSessionId(session, "agent-id");
+    await sleep(200);
+    check("the id lands on the row", rows.get("s") === "agent-id", String(rows.get("s")));
   }
 } finally {
   for (const f of fs.readdirSync(HOLD)) fs.rmSync(HOLD + f);

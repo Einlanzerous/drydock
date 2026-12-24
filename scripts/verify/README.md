@@ -3292,15 +3292,16 @@ route or `askUntilClosed`.
 (cd daemon && node --import tsx ../scripts/verify/early-hooks.mts)
 ```
 
-**49 passed**, in about ten seconds. A preload holds each supervisor's `listen`,
+**50 passed**, in about ten seconds. A preload holds each supervisor's `listen`,
 so the spawn cannot finish while the stand-in `claude` runs the real hook
 commands. A `curl` shim traces them, which is how the quiet hooks' status is
 read. For the exit cases the daemon is also SIGSTOPped, so the exit is waiting
-for it when it attaches.
+for it when it attaches. The history row is checked against a stand-in store with
+a slow insert.
 
 ### Making sure this one still discriminates
 
-`DAEMON_ROOT` against the unpatched daemon (`3ff0daa`): **28 passed, 21 failed**.
+`DAEMON_ROOT` against the unpatched daemon (`3ff0daa`): **28 passed, 22 failed**.
 
 One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 
@@ -3313,3 +3314,4 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 | a gate is raised for an agent that has exited | 4 |
 | a gate is left up for a hook that has gone | 2 |
 | `sessionstart` does not wait | 4 |
+| the agent id is not written behind the row's insert | 1 |
