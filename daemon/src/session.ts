@@ -17,7 +17,7 @@ import {
 import { SupervisorLink } from "./supervisor/link.js";
 import { PROTOCOL_VERSION, type SessionMeta } from "./supervisor/wire.js";
 import type { SessionStart } from "./state/types.js";
-import { TOOL_HISTORY_CAP, ToolHistory } from "./tool-history.js";
+import { TOOL_HISTORY_CAP, ToolHistory, type WaitingOn } from "./tool-history.js";
 import type {
   EventMessage,
   PendingGate,
@@ -250,6 +250,20 @@ function stripAnsi(text: string): string {
 }
 
 /**
+ * Does this input give a waiting agent something to do (DRY-107)?
+ *
+ * Most input does not: focus and mouse reports, arrow keys, and a prompt somebody
+ * is still typing. A turn is handed over by Return, outside a paste and not the
+ * Alt+Return that only adds a line. The CLI's own permission prompt also takes a
+ * bare digit, Esc or Ctrl+C.
+ */
+function handsOver(data: string, waitingOn: WaitingOn): boolean {
+  if (waitingOn === "permission" && /^[1-9\x1b\x03]$/.test(data)) return true;
+  const typed = data.replace(/\x1b\[200~[\s\S]*?\x1b\[201~/g, "");
+  return /(?:^|[^\x1b])\r/.test(typed);
+}
+
+/**
  * Translate a logical command into the executable to actually spawn. "shell"
  * resolves to the host owner's own login shell ($SHELL) so their zsh/oh-my-zsh
  * config loads, rather than a hardcoded bash. "claude" gets `--settings` pointing
@@ -361,6 +375,9 @@ export type GateNotifier = (event: GateEvent) => void;
  */
 export type ToolNotifier = (session: PtySession, call: ToolCall) => void;
 
+/** Told that a session may be working, waiting or over in a new way (DRY-107). */
+export type PresenceNotifier = (session: PtySession) => void;
+
 /** Derived, not restated: these ARE the stream's gate variants. */
 export type GateEvent = Extract<EventMessage, { type: "gate-open" | "gate-resolved" }>;
 
@@ -446,6 +463,22 @@ export class PtySession {
    */
   private idle = false;
 
+  /**
+   * What this session is waiting for, as far as presence says (DRY-107).
+   *
+   * Not `idle`, which is the pane's glow and goes out on any byte from a client:
+   * a terminal reports focus as input, so only looking at a finished session
+   * clears it. This one ends when the agent is really given something to do.
+   *
+   * `permission` here is the case with no open gate: one that was handed back to
+   * the CLI, which is now asking in its own terminal. Saved with the tool
+   * history, or a restart would call every waiting session busy.
+   */
+  private waitingOn?: WaitingOn;
+  /** The run-end comment on its way to the tracker, and whether the last one landed. */
+  outcomePosting?: Promise<void>;
+  private outcomeCommented = false;
+
   /** Capped scrollback so a next-day reattach gets full history, not a flood. */
   private scrollback: Buffer[] = [];
   private scrollbackBytes = 0;
@@ -510,6 +543,7 @@ export class PtySession {
     private readonly notifyRunEnd: RunEndNotifier = () => {},
     private readonly notifyEnded: SessionEndNotifier = () => {},
     private readonly notifyTool: ToolNotifier = () => {},
+    private readonly notifyPresence: PresenceNotifier = () => {},
   ) {
     this.id = meta.id;
     this.createdAt = meta.createdAt;
@@ -625,6 +659,39 @@ export class PtySession {
   }
 
   /**
+   * Is this an agent at work on a ticket, for the tracker's list of them?
+   * A plain shell is not one, whatever it was spawned with (DRY-107).
+   */
+  get reportsPresence(): boolean {
+    return this.watchable && this.command !== "shell";
+  }
+
+  /** What it is waiting for, or undefined while it works. */
+  get waitingFor(): WaitingOn | undefined {
+    return this.pending.size ? "permission" : this.waitingOn;
+  }
+
+  /**
+   * Is this ending already told by the daemon's own comment? Not once somebody
+   * has taken the run over: that comment was about an earlier one.
+   */
+  get endingCommented(): boolean {
+    return this.outcomeCommented && this.autonomous;
+  }
+
+  noteOutcomeCommented(landed: boolean): void {
+    this.outcomeCommented = landed;
+    this.saveTools();
+  }
+
+  private setWaiting(on: WaitingOn | undefined): void {
+    if (this.waitingOn === on) return;
+    this.waitingOn = on;
+    this.saveTools();
+    if (this.running) this.notifyPresence(this);
+  }
+
+  /**
    * Hand this session to the first account, at bootstrap (DRY-27).
    *
    * Persisted immediately, not just held in memory: the index file is what a
@@ -665,6 +732,7 @@ export class PtySession {
     notifyRunEnd: RunEndNotifier = () => {},
     notifyEnded: SessionEndNotifier = () => {},
     notifyTool: ToolNotifier = () => {},
+    notifyPresence: PresenceNotifier = () => {},
   ): Promise<PtySession> {
     const id = randomUUID();
     assertSocketPathFits(id);
@@ -723,7 +791,7 @@ export class PtySession {
     };
 
     const link = await SupervisorLink.start(meta);
-    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded, notifyTool);
+    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded, notifyTool, notifyPresence);
     // `bind` takes the link's buffered replay, which is what this path used to
     // skip (DRY-79) — see its comment. Not the SIZES, though, which is the half
     // of `adopt` that must not be copied here: it takes `hello.cols`/`rows`
@@ -777,8 +845,9 @@ export class PtySession {
     notifyRunEnd: RunEndNotifier = () => {},
     notifyEnded: SessionEndNotifier = () => {},
     notifyTool: ToolNotifier = () => {},
+    notifyPresence: PresenceNotifier = () => {},
   ): PtySession {
-    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded, notifyTool);
+    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded, notifyTool, notifyPresence);
     // Before `bind`, which can deliver the exit that closes and forgets it all.
     session.restoreTools();
     // Whatever size the last client negotiated, not what the spawn asked for.
@@ -824,8 +893,9 @@ export class PtySession {
     notifyRunEnd: RunEndNotifier = () => {},
     notifyEnded: SessionEndNotifier = () => {},
     notifyTool: ToolNotifier = () => {},
+    notifyPresence: PresenceNotifier = () => {},
   ): PtySession {
-    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded, notifyTool);
+    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded, notifyTool, notifyPresence);
     if (scrollback) session.seedScrollback(scrollback);
     // Same as `adopt`: this is the supervisor's flushed ring, and whether it
     // had trimmed before the flush is not knowable from here (DRY-63).
@@ -842,6 +912,7 @@ export class PtySession {
     // the back door), and it keeps this ending the same shape as the one the
     // live path produces — transcript kept, no tracker comment.
     session.stoppedByRequest = Boolean(meta.killedAt);
+    session.outcomeCommented = Boolean(readToolHistory(meta.id)?.outcomeCommented);
     if (exitCode !== 0 && !session.stoppedByRequest) {
       session.failure = {
         at: endedAt,
@@ -1093,6 +1164,9 @@ export class PtySession {
     // Unconditional, unlike the line above (DRY-56). History records every
     // session; the run artefacts record only the unattended ones.
     this.notifyEnded(this);
+    // After the run-end announcement, which is what starts the comment that the
+    // report of this ending has to wait for.
+    this.notifyPresence(this);
 
     // LAST, and after the run-end announcement on purpose. The index exists so
     // a daemon that wasn't here can find out what happened; this daemon WAS
@@ -1264,6 +1338,7 @@ export class PtySession {
     state: ToolCallState,
     decidedBy?: ToolCallDecider,
   ): string {
+    this.setWaiting(undefined); // it is calling tools, so it is not waiting
     const call = this.tools.record(tool, input, toolUseId, state, decidedBy);
     this.saveTools();
     this.notifyTool(this, call);
@@ -1328,6 +1403,8 @@ export class PtySession {
     if (!saved) return;
     this.tools.restore(saved);
     this.model = saved.model;
+    this.waitingOn = saved.waitingOn;
+    this.outcomeCommented = Boolean(saved.outcomeCommented);
     this.saveTools();
   }
 
@@ -1338,7 +1415,12 @@ export class PtySession {
   private saveTools(): void {
     if (this.forgotten) return;
     try {
-      writeToolHistory(this.id, { model: this.model, calls: this.tools.entries() });
+      writeToolHistory(this.id, {
+        model: this.model,
+        calls: this.tools.entries(),
+        waitingOn: this.waitingOn,
+        outcomeCommented: this.outcomeCommented || undefined,
+      });
     } catch (err) {
       log.warn("could not save the tool history", { id: this.id, err: String(err) });
     }
@@ -1405,6 +1487,8 @@ export class PtySession {
   private announceGate(msg: ServerMessage, event: GateEvent): void {
     this.broadcast(msg);
     this.notifyGate(event);
+    // The ones an exit closes are not news: the ending is, and onExit reports it.
+    if (this.running) this.notifyPresence(this);
   }
 
   pendingGates(): PendingGate[] {
@@ -1432,7 +1516,10 @@ export class PtySession {
    * user. No-op once exited or already idle so we don't churn broadcasts.
    */
   markIdle(): void {
-    if (this.status !== "running" || this.idle) return;
+    if (this.status !== "running") return;
+    // Ahead of the early return: `idle` can still be set from the turn before.
+    this.setWaiting("turn");
+    if (this.idle) return;
     this.idle = true;
     this.broadcast({ type: "idle", idle: true });
     // For an unattended run this IS the ending, in practice: an interactive
@@ -1454,6 +1541,7 @@ export class PtySession {
     // Any user input means they've responded — drop the "your turn" flag so the
     // pane stops glowing the moment they start interacting again.
     this.clearIdle();
+    if (this.waitingOn && handsOver(data, this.waitingOn)) this.setWaiting(undefined);
     this.link?.write(data);
   }
 
@@ -1562,6 +1650,7 @@ export class PtySession {
         }
         // Handed back to the CLI's own prompt, where the answer is never heard.
         this.settleTool(callId, "unanswered");
+        this.setWaiting("permission");
         this.announceGate(
           { type: "permission-resolved", requestId, decision: "timeout" },
           { type: "gate-resolved", sessionId: this.id, requestId, decision: "timeout" },
@@ -1594,6 +1683,7 @@ export class PtySession {
     if (!keepDeadline) clearTimeout(gate.timer);
     this.pending.delete(requestId);
     this.settleTool(gate.callId, "unanswered");
+    if (keepDeadline) this.setWaiting("permission");
     this.announceGate(
       { type: "permission-resolved", requestId, decision: "timeout" },
       { type: "gate-resolved", sessionId: this.id, requestId, decision: "timeout" },
@@ -1610,6 +1700,7 @@ export class PtySession {
    * and only one can be open.
    */
   callFinished(tool: string, input: unknown, toolUseId: unknown): void {
+    if (this.waitingOn === "permission") this.setWaiting(undefined);
     const listed = typeof toolUseId === "string" && this.tools.has(toolUseId);
     const asked = JSON.stringify(input);
     for (const [requestId, gate] of this.pending) {

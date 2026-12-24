@@ -82,7 +82,7 @@ export interface TrackerInfo {
    * dropping it would make this mirror of the daemon's shape a lie — but don't
    * write a comment here claiming the UI branches on it. It doesn't.
    */
-  capabilities: { comment: boolean; transition: boolean };
+  capabilities: { comment: boolean; transition: boolean; presence: boolean };
   /** Host-configured default project scope (DRY-30); empty = unscoped. */
   projects: string[];
 }

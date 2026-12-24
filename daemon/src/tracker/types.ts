@@ -249,6 +249,23 @@ export interface TicketQuery {
 export interface TrackerCapabilities {
   comment: boolean;
   transition: boolean;
+  /** Keeps track of which agent sessions are live on a ticket (DRY-107). */
+  presence: boolean;
+}
+
+/** One session's state, whole rather than a delta. The wire shape of SWY-624. */
+export interface PresenceReport {
+  source: "drydock";
+  host: string;
+  /** `SessionInfo.id`, which survives a daemon restart. */
+  session_ref: string;
+  state: "working" | "waiting" | "done";
+  /** With `waiting` only. */
+  waiting_on?: "permission" | "turn";
+  /** The tracker has this session as ended and it is running. Never with `done`. */
+  resume?: boolean;
+  /** The daemon's own comment covers this ending. With `done` only. */
+  ending_commented?: boolean;
 }
 
 /**
@@ -277,6 +294,8 @@ export class TrackerHttpError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The tracker's own machine-readable reason, where it gives one. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -311,6 +330,8 @@ export interface TrackerProvider {
    */
   comment?(key: string, body: string): Promise<void>;
   transition?(key: string, to: string): Promise<void>;
+  /** Say what one session on this ticket is doing (DRY-107); presence.ts is the only caller. */
+  presence?(key: string, report: PresenceReport, timeoutMs: number): Promise<void>;
 }
 
 /** What the shell needs to know about the active provider (no credentials). */

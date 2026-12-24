@@ -85,7 +85,7 @@ function toTicket(f: Fixture): Ticket {
 export class FixtureProvider implements TrackerProvider {
   readonly id = "fixture";
   readonly name = "Switchyard"; // sidebar reads as the prototype until live wiring
-  readonly capabilities = { comment: false, transition: false };
+  readonly capabilities = { comment: false, transition: false, presence: false };
 
   async listProjects(): Promise<Project[]> {
     const repos = [...new Set(FIXTURES.map((f) => f.repo))];

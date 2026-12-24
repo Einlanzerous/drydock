@@ -19,7 +19,13 @@ const HIDDEN = "…";
 export interface ToolHistoryFile {
   model?: string;
   calls: ToolCall[];
+  /** What presence needs back after a restart (DRY-107); see PtySession. */
+  waitingOn?: WaitingOn;
+  outcomeCommented?: boolean;
 }
+
+/** What a session that is not working is waiting for: an approval, or its next turn. */
+export type WaitingOn = "permission" | "turn";
 
 /**
  * The second line of defence, for the targets that are free text or a name the

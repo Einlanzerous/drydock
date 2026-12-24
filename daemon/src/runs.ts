@@ -226,15 +226,24 @@ export function runEndHandler(tracker: TrackerProvider) {
     if (!tracker.capabilities.comment || !tracker.comment) return;
     const key = `${info.id}:${reason === "failed" ? "failed" : "ended"}`;
     if (commented.has(key)) return;
+    // The same rule across a restart, which empties that set (DRY-107).
+    if (reason !== "failed" && session.endingCommented) return;
     remember(key);
 
     // Fire-and-forget: the run is already over and its durable record is on
     // disk. A tracker that is down must not throw into a PTY exit handler.
-    void tracker
+    // Kept on the session, because the presence report of this ending waits to
+    // hear whether the comment landed (DRY-107).
+    session.outcomePosting = tracker
       .comment(info.ticket, commentBody(session, reason, at, handoff))
-      .then(() => log.info("run outcome posted to the tracker", { id: info.id, ticket: info.ticket }))
+      .then(() => {
+        session.noteOutcomeCommented(true);
+        log.info("run outcome posted to the tracker", { id: info.id, ticket: info.ticket });
+      })
       .catch((err) => {
         commented.delete(key); // a later terminal state may still get through
+        // An earlier comment does not cover this ending either (DRY-107).
+        session.noteOutcomeCommented(false);
         log.warn("could not comment the run outcome — the handoff still stands", {
           id: info.id,
           ticket: info.ticket,

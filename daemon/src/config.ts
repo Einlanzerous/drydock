@@ -850,6 +850,12 @@ export const CONFIG = {
      * would silently restore the default and the off switch would do nothing.
      */
     listTimeoutMs: msOrOff(process.env.DRYDOCK_TRACKER_LIST_TIMEOUT_MS, 10_000),
+    /**
+     * How often each session on a ticket tells the tracker it is still there
+     * (DRY-107). Only Switchyard listens. It calls a session silent after three
+     * minutes, so stay well under that. 0 turns presence off altogether.
+     */
+    presenceHeartbeatMs: msOrOff(process.env.DRYDOCK_PRESENCE_HEARTBEAT_MS, 60 * 1000),
     switchyard: {
       url: process.env.DRYDOCK_SWITCHYARD_URL,
       token: process.env.DRYDOCK_SWITCHYARD_TOKEN,

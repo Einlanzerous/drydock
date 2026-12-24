@@ -3192,3 +3192,53 @@ One mutation at a time, each on a copy of the tree passed as `DAEMON_ROOT`:
 | class 42 counts as a healthy answer | 2 |
 | classes 40 and 54 are dropped from the list | 4 |
 | an error with no SQLSTATE counts as a healthy answer | 5 |
+
+## presence.mts (DRY-107)
+
+A session on a ticket reports working, waiting and done to Switchyard, and a
+tracker in trouble never holds a session up. Starts its own daemons on :4540
+(`PORT` overrides) and a stand-in Switchyard on the port after it, which checks
+every body against the shipped contract. No real tracker is contacted. Run it when
+touching `presence.ts`, the run-end comment, or how a session waits, ends or is
+adopted.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/presence.mts)
+```
+
+**56 passed**, in about a minute. `DAEMON_ENV` adds to the daemon's environment;
+with a throwaway `DRYDOCK_DATABASE_URL` in it the count is the same.
+
+Section 4 waits for the ended sessions' sockets to go before it starts the next
+daemon. Without that the daemon may adopt them as running, which is another path,
+or skip them (DRY-125).
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT` against the unpatched daemon (`bebb3a1`): **3 passed, 52 failed**. The three
+are the daemons that should say nothing. It takes a few minutes, because every
+missing report is waited for.
+
+One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
+
+| mutation | fails |
+|---|---|
+| no heartbeat | 13 |
+| any input ends a wait | 1 |
+| a gate handed back to the terminal counts as working | 1 |
+| a finished call does not end that wait | 1 |
+| what it waits for is not restored after a restart | 1 |
+| an adopted session is not reported until it changes | 3 |
+| ended while down with its handoff written: not reported | 1 |
+| plain shells report too | 2 |
+| `done` does not wait for the comment | 4 |
+| every unattended ending claims a comment | 8 |
+| a run that was taken over still claims one | 1 |
+| a lost failure comment leaves an earlier claim standing | 1 |
+| the comment is not remembered across a restart | 2 |
+| a second comment after a restart | 1 |
+| `done` is not retried | 2 |
+| 409 is not answered with `resume` | 1 |
+| 401, 403 and 404 do not stop a session's reports | 3 |
+| a report may take a minute | 4 |
+| `/healthz` counts presence failures | 1 |
