@@ -314,6 +314,7 @@ function describeToolCall(tool: string, input: unknown): string {
     case "WebSearch":
       return arg("url") ?? arg("query") ?? "looking something up";
     case "Task":
+    case "Agent": // the CLI's newer name for it (DRY-115)
       return arg("description") ?? "running a subagent";
     default:
       return tool;
