@@ -342,6 +342,13 @@ export const CONFIG = {
     /** Per-port like the log and the state file, and for the same reason. */
     keyFile: process.env.DRYDOCK_AUTH_KEY_FILE ?? `~/.drydock/auth-key-${PORT}`,
     /**
+     * The access tokens this daemon honours, as hashes (DRY-106). Written by
+     * `scripts/access-token.mts`, re-read when it changes. Per-port so a dev
+     * daemon never accepts a token issued for production. Missing means none.
+     */
+    accessTokensFile:
+      process.env.DRYDOCK_ACCESS_TOKENS_FILE ?? `~/.drydock/access-tokens-${PORT}.json`,
+    /**
      * How long a login lasts. Thirty days because the thing being protected is
      * reached from a browser somebody keeps open for weeks, and a desk that
      * demands a password every morning is a desk whose password ends up in a

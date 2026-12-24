@@ -108,6 +108,8 @@ const agentPrompt = ref(LEGACY_AGENT_PROMPT);
  * takes `agentPrompt` above, which is what it always did.
  */
 const agentPrompts = ref<AgentPrompts>({});
+/** Who else can watch a ticketed run (DRY-106), for the ticket panel's note. */
+const watchers = ref<string[]>([]);
 
 // Tracker pull scope (DRY-30). Host defaults come from /api/tracker/info
 // (DRYDOCK_TRACKER_PROJECTS — fixed chips); user-added keys and the backlog
@@ -1671,6 +1673,17 @@ function openTicket(t: Ticket) {
   leaveLink(); // the panel would open underneath the view
   selectedTicket.value = t;
   ticketZ.value = wm.allocZ(); // land it on top of the current windows
+  void refreshWatchers();
+}
+
+/**
+ * Asked again on every open, unlike the rest of the config (DRY-106): a token
+ * can be issued with no restart, and this desk may have been open for weeks. A
+ * failed read keeps the names it had.
+ */
+async function refreshWatchers(): Promise<void> {
+  const config = await fetchConfig();
+  if (config?.watchers) watchers.value = config.watchers;
 }
 
 // "Spawn Agent" from the ticket detail (DRY-36: the single ticket-spawn path):
@@ -2488,6 +2501,7 @@ onBeforeUnmount(stopDesk);
       :host-mode="hostRunMode"
       :agent-prompt="agentPrompt"
       :agent-prompts="agentPrompts"
+      :watchers="watchers"
       @focus="ticketZ = wm.allocZ()"
       @send="onSendTicket"
       @close="selectedTicket = null"

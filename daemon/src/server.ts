@@ -24,7 +24,9 @@ import {
 } from "./worktree.js";
 import { WorktreeReaper } from "./worktree-reaper.js";
 import type { ClientMessage, EventMessage, SessionVisibility } from "./protocol.js";
+import { AccessTokens } from "./auth/access-tokens.js";
 import { Auth, BadRequest, NotSupported, type Identity } from "./auth/index.js";
+import { Readers } from "./reader.js";
 import { createTracker, trackerInfo } from "./tracker/index.js";
 import { ticketContext } from "./tracker/context.js";
 import { TicketListCache, ticketQueryKey } from "./tracker/cache.js";
@@ -32,29 +34,7 @@ import { createStore } from "./state/index.js";
 import { runEndHandler } from "./runs.js";
 import { SessionHistoryRecorder } from "./history.js";
 import { knownTranscripts } from "./transcripts.js";
-
-/**
- * What a single read of somebody's files or output may cost this daemon.
- *
- * One number, two routes, because they are the same promise: the daemon holds
- * a PTY and a browser asked it for a page of text. `/file` refuses above it
- * (413 — go read the file another way), `/transcript` truncates to it (there is
- * no other way). Deliberately NOT tied to DRYDOCK_SCROLLBACK_BYTES: raising the
- * ring is a decision about how much history a reattach gets, and it must not
- * silently become a decision about how large an HTTP response can be.
- */
-const READ_CAP_BYTES = 1_048_576;
-/**
- * How far past a truncation point `/transcript` will look for a line break.
- *
- * A bound, not a tuning knob. Snapping to the next newline is what stops a
- * consumer being handed half a JSON record, but the search has to give up
- * somewhere: output that is one enormous line keeps its newline at the very
- * end, and an unbounded search would throw away everything the cap kept in
- * order to return the last few bytes. 64 KiB is far past any line a terminal
- * produces and far short of the megabyte being protected.
- */
-const LINE_SNAP_BYTES = 65_536;
+import { READ_CAP_BYTES, transcriptBody } from "./transcript-body.js";
 
 const manager = new SessionManager();
 const tracker = createTracker();
@@ -72,6 +52,9 @@ auth.useSessions({
   liveSessionsFor: (owner) => manager.liveSessionsFor(owner),
   adoptSessions: (from, to, toName) => manager.adoptSessions(from, to, toName),
 });
+// Callers that are not a person: tokens that may only watch (DRY-106).
+const accessTokens = new AccessTokens();
+const readers = new Readers(manager, accessTokens, send, answerUpgrade);
 // The sidebar's pull, cached and coalesced (DRY-72). One per daemon, keyed by
 // query, so every browser tab on the same scope shares one fan-out at the
 // tracker instead of each paying for its own.
@@ -429,6 +412,11 @@ async function readJson(req: http.IncomingMessage): Promise<any> {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+function watchers(): string[] {
+  accessTokens.refresh();
+  return accessTokens.names();
+}
+
 /** Marker so the route can answer 413 instead of a generic 500. */
 class PayloadTooLarge extends Error {}
 
@@ -480,6 +468,12 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     const { pathname } = url;
+
+    // FIRST, before any route and before asking whether auth is on (DRY-106). A
+    // request carrying an access token is answered in reader.ts and goes no
+    // further, so nothing below, now or later, has to know such callers exist.
+    if (readers.handle(req, res, url)) return;
+
     /** The authenticated caller. Filled in by the gate below; see `me()`. */
     let who: Identity | undefined;
 
@@ -872,6 +866,10 @@ const server = http.createServer(async (req, res) => {
           agentPrompt: CONFIG.desk.agentPrompt,
           agentPrompts: CONFIG.desk.agentPrompts,
         },
+        // Who can watch ticketed runs from outside this Drydock (DRY-106), by
+        // the names their tokens were issued under. The ticket panel says so,
+        // because "private" does not hide a run from them.
+        watchers: watchers(),
       });
     }
 
@@ -1524,75 +1522,7 @@ const server = http.createServer(async (req, res) => {
       // need never have opened, which is a different thing entirely.
       const session = sessionFor(transcriptMatch[1], me().id, "see", res);
       if (!session) return;
-      // ANSI-stripped, like the handoff document's transcript section — but
-      // here the legibility being bought is a machine's. A consumer greps these
-      // lines for a JSON object, and a cursor move or a colour code landing
-      // inside one makes it unparseable. `transcript()` also folds CR to LF,
-      // which cannot corrupt a record: the CLI's own encoder escapes any
-      // carriage return in the content as `\r`, so the only ones in the byte
-      // stream are the pty's ONLCR, between records.
-      const full = Buffer.from(session.transcript(), "utf8");
-      // Keep the TAIL, and say which. `/file` answers 413 above its cap because
-      // its caller can go read the file another way; nobody can read this
-      // another way, so refusing the long runs the route exists for would be
-      // protecting the wrong half. The tail is also the half worth keeping —
-      // the result event is emitted when the run ENDS, which makes it the
-      // payload most likely to survive this cap and the ring above it.
-      const truncated = full.byteLength > READ_CAP_BYTES;
-      let from = truncated ? full.byteLength - READ_CAP_BYTES : 0;
-      if (truncated) {
-        // Cut at a line boundary rather than mid-byte. Two things go wrong
-        // otherwise, and only one of them is visible: an arbitrary offset can
-        // land inside a UTF-8 sequence (one replacement character, cosmetic),
-        // and it can hand the consumer half a JSON object, which parses as
-        // nothing while looking like a record. `\n` cannot occur inside a
-        // multi-byte character, so a newline boundary settles both at once.
-        //
-        // But snap only within a WINDOW, which is the half that is not
-        // obvious. Scanning forward to the next newline unconditionally is
-        // correct while lines are short and catastrophic when they are not: a
-        // run whose whole output is one long line — `--output-format json`
-        // emits a single object for the entire session — has its next newline
-        // at the very END, so an unbounded snap discards the megabyte it just
-        // decided to keep and returns the last few characters. Past the window
-        // there is no whole line to be had at any price, and half a line of
-        // real bytes beats none.
-        const nl = full.indexOf(0x0a, from);
-        if (nl !== -1 && nl - from <= LINE_SNAP_BYTES) {
-          from = nl + 1;
-        } else {
-          // Then at least land on a character: step off any UTF-8 continuation
-          // byte, at most three times. Cosmetic on its own — one replacement
-          // character — but it is what keeps the claim above honest for the
-          // case that does not get a line boundary.
-          while (from < full.byteLength && (full[from] & 0xc0) === 0x80) from++;
-        }
-      }
-      const text = full.subarray(from).toString("utf8");
-      return send(res, 200, {
-        id: session.id,
-        text,
-        // Of what is RETURNED, not of what was captured: a length that
-        // disagreed with its own payload would be worse than no length.
-        bytes: Buffer.byteLength(text, "utf8"),
-        // Exactly one thing: this RESPONSE hit the cap above. It is not, and
-        // cannot be, the answer to "did I get the whole run" — at default
-        // config `CONFIG.scrollbackBytes` equals the cap and the ring trims
-        // BELOW it (stripping escapes shrinks the buffer further), so the loss
-        // that actually happens on a long run is invisible here and this field
-        // is `false` throughout. A route for machines that answered "nothing
-        // was dropped" while megabytes had been is the one way this can
-        // mislead, and it read that way until review caught it.
-        truncated,
-        // So the honest answer rides beside it. `complete: true` is a
-        // guarantee — every byte the session printed is in `text`; `false`
-        // means something is or may be missing, whether to the cap here, to
-        // the ring, or to a reattach this daemon could not see behind (see
-        // `everythingSeen` in session.ts). Pessimistic by construction, which
-        // is the safe direction: a consumer may trust `true` and must
-        // re-derive nothing when it is `false`.
-        complete: session.transcriptComplete && !truncated,
-      });
+      return send(res, 200, transcriptBody(session));
     }
 
     // --- Tracker API (DRY-10) ---
@@ -1908,6 +1838,15 @@ function rejectUpgrade(
   fields?: LogFields,
 ): void {
   log.warn(`upgrade rejected — ${message}`, { status: code, ...fields });
+  answerUpgrade(socket, code, message);
+}
+
+/** The answer alone, for a caller that does its own logging (reader.ts). */
+function answerUpgrade(
+  socket: import("node:stream").Duplex,
+  code: number,
+  message: string,
+): void {
   socket.on("error", () => socket.destroy());
   if (!socket.writable) {
     socket.destroy();
@@ -1930,6 +1869,8 @@ async function upgrade(
   head: Buffer,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+  // Before the path is even looked at, as in the request handler (DRY-106).
+  if (readers.handleUpgrade(req, socket, head, url)) return;
   const match = url.pathname.match(/^\/api\/sessions\/([^/]+)\/attach$/);
   if (!match) {
     return rejectUpgrade(socket, 404, "not a session attach endpoint", {
@@ -2158,6 +2099,8 @@ server.listen(CONFIG.port, CONFIG.host, () => {
       fix: "set DRYDOCK_AUTH_PASSWORD, or bind DRYDOCK_HOST=127.0.0.1",
     });
   }
+  // Says which read tokens are live, and warns when auth is off (DRY-106).
+  accessTokens.refresh();
   // Look for finished worktrees (DRY-90). AFTER the port is bound and never
   // awaited: it walks git repos, and the reason `manager.reconcile()` above sits
   // where it does is that nothing may delay a daemon answering for its sessions.

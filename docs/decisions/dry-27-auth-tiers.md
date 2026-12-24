@@ -118,7 +118,8 @@ The traps:
    gated on ownership rather than visibility. `visibility: "public"` puts
    a session on everyone's rail; the attach socket opens for them and every
    frame that would CHANGE the session is dropped (`mayDrive` in server.ts).
-   Gates are the exception that isn't: they go only to the owner, since a panel
+   Gates are the exception that isn't: of the accounts, they go only to the owner
+   (a read token gets them too, DRY-106), since a panel
    whose buttons 404 is worse than no panel, and the tool input rides along with
    them. Check that a spectator gets no ✕ on the card and a `read only` tag on
    the pane — a control that reports a failure every time it is pressed is how

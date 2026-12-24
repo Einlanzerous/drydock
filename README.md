@@ -123,6 +123,30 @@ quietly running single-user. A run can be started *shared*, which everyone
 signed in can see and watch — read-only, since watching somebody's agent is not
 supervising it.
 
+#### A token that can only watch
+
+Another service, such as Switchyard, can be given a token that watches runs and
+does nothing else (DRY-106): it lists sessions that have a ticket, follows their
+gates and exits, and reads their terminals. It cannot type, answer a gate, start
+or stop anything, or read a file, and every other route refuses it.
+
+```sh
+node --import tsx scripts/access-token.mts issue switchyard     # printed once; pipe it
+node --import tsx scripts/access-token.mts list
+node --import tsx scripts/access-token.mts revoke switchyard --audience read
+```
+
+A token lasts until it is revoked, or through `--expires YYYY-MM-DD`. Revoking
+needs no restart and closes its open connections within five seconds. Changing
+the Drydock password does not affect it.
+
+**Private does not hide a ticketed run from it.** Private and shared are about the
+accounts on this Drydock; a read token sees every session with a ticket, gates in
+full, and its holder decides who may look. A run with no ticket is never shown,
+nor is a workspace's zsh. The ticket panel names who can watch. With auth off the
+token still limits its holder but protects nothing, since anyone who can reach the
+port can send no token at all.
+
 ### Is it healthy, and is it suspect?
 
 `GET /healthz` is a report and `GET /readyz` is a signal (DRY-48). Both are

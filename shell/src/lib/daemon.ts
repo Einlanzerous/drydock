@@ -284,6 +284,11 @@ export interface DaemonConfig {
      */
     agentPrompts?: AgentPrompts;
   };
+  /**
+   * Names of the read tokens that can watch ticketed runs from outside this
+   * Drydock (DRY-106). Optional: a daemon older than them has none to name.
+   */
+  watchers?: string[];
 }
 
 /**
