@@ -191,6 +191,23 @@ no per-repo setup.
   you-owned — windows you minimized, which never change unless you touch them).
   It reserves a constant 98px that Float/Tile/Focus subtract before laying
   windows out, so a gate firing mid-drag never reflows the desk.
+- **A link to one session (DRY-108).** The address of a session is
+
+  ```
+  <shell URL>#session=<session id>
+  ```
+
+  for example `http://your-host:5321/#session=3f6c…`, where the id is `id` from
+  `GET /api/sessions`, percent-encoded. It works on a fresh tab and on one
+  already open, and waits through the sign-in step. The session opens in a view
+  over the desk (**Back to desk** closes it); the saved layout is not touched. An
+  unattended run that is waiting on a gate, with no window of its own on screen,
+  opens with the rail's gate panel on that run instead. A session that has exited
+  but is still listed is shown, scrollback and all. One that is gone, or that you
+  may not see, gets the same message either way. The fragment is removed from the
+  address bar once it has been answered. It carries the id and nothing secret,
+  and never reaches a server. The run-end tracker comment uses this form when
+  `DRYDOCK_SHELL_URL` is set.
 - **Composite ticket workspace (DRY-21).** *The* way a ticket spawns (DRY-36
   collapsed the old separate agent-window path): one window binding the ticket
   and two independent PTYs — the agent on top, a co-located `zsh` below — with
