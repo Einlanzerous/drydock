@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.12.0](https://github.com/Einlanzerous/drydock/compare/v1.11.0...v1.12.0) (2026-12-24)
+
+
+### Features
+
+* **daemon:** add a read-only token that can watch ticketed sessions (DRY-106) ([#103](https://github.com/Einlanzerous/drydock/issues/103)) ([0a8317f](https://github.com/Einlanzerous/drydock/commit/0a8317fa089b5df9178d6a6b2470e18a64f2e7ba))
+* **daemon:** add a token that can only answer a waiting gate (DRY-109) ([#110](https://github.com/Einlanzerous/drydock/issues/110)) ([68be562](https://github.com/Einlanzerous/drydock/commit/68be56212e0db22b1ef95585b701595dda3dcc57))
+
+
+### Bug Fixes
+
+* **daemon:** caption a subagent launch with its description (DRY-115) ([#105](https://github.com/Einlanzerous/drydock/issues/105)) ([ec7ce2e](https://github.com/Einlanzerous/drydock/commit/ec7ce2eb7127f99bdd0fb8017b8d6a400c8c0949))
+* **daemon:** gate every other tool that prompts, not just MCP (DRY-119) ([#112](https://github.com/Einlanzerous/drydock/issues/112)) ([1c16dcf](https://github.com/Einlanzerous/drydock/commit/1c16dcf88cf45d498ecb9ebb6c3256526f873e78))
+* **daemon:** keep an unattended gate answerable for its whole hour (DRY-120) ([#111](https://github.com/Einlanzerous/drydock/issues/111)) ([5aba21c](https://github.com/Einlanzerous/drydock/commit/5aba21c91e88e1b5857fd4f9d118811b4835a079))
+* **daemon:** keep each daemon's hook settings files to itself (DRY-114) ([#108](https://github.com/Einlanzerous/drydock/issues/108)) ([c43d82a](https://github.com/Einlanzerous/drydock/commit/c43d82a12798c4032be81041b5ab5909f8524389))
+* **daemon:** name the permission mode for manual runs too (DRY-112) ([#104](https://github.com/Einlanzerous/drydock/issues/104)) ([a982661](https://github.com/Einlanzerous/drydock/commit/a982661b1672f70e441ff83057a9421359aa75ec))
+* **daemon:** only an unreachable database starts the store cooldown (DRY-116) ([#106](https://github.com/Einlanzerous/drydock/issues/106)) ([1acb945](https://github.com/Einlanzerous/drydock/commit/1acb9458f59adb64aff90a11de89baa83ba54b60))
+* **daemon:** raise a Drydock gate for MCP tool calls that would prompt (DRY-113) ([#107](https://github.com/Einlanzerous/drydock/issues/107)) ([3597d1b](https://github.com/Einlanzerous/drydock/commit/3597d1b4a749e14a9e4f7014dfb9eb7442a01b08))
+
 ## [1.11.0](https://github.com/Einlanzerous/drydock/compare/v1.10.3...v1.11.0) (2026-12-24)
 
 
