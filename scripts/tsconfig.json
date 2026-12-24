@@ -65,6 +65,7 @@
     "verify/hang.mts",
     "verify/prefill.mts",
     "verify/race.mts",
+    "verify/read-token-note.mts",
     "verify/review-mode-prompt.mts",
     "verify/roam.mts",
     "verify/session-link.mts",
