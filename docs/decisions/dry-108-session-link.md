@@ -42,8 +42,8 @@ links already sitting in ticket comments.
    behaviour, and a mutation that brings the session into view the obvious way for
    the desk (README).
 
-## Found, not fixed
+## Found here, fixed in DRY-116
 
-Creating an account whose name already exists makes the daemon treat the whole
-accounts store as unreachable for a while: the unique-constraint error goes
-through the outage cooldown, and other logins are refused meanwhile.
+Creating an account whose name already existed made the daemon treat the whole
+accounts store as unreachable for a while: the unique-constraint error went
+through the outage cooldown, and other logins were refused meanwhile.

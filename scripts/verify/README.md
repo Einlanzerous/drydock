@@ -16,6 +16,10 @@ Three groups:
   not status codes. They start throwaway daemons and take a few minutes. Run
   them when touching `daemon/src/state/` or
   `shell/src/composables/layoutStore.ts`.
+- **Which database errors cool down (DRY-116)** —
+  [at the end](#which-database-errors-start-the-cooldown-dry-116). A throwaway
+  daemon and Postgres, no browser, about two minutes. Run it when touching
+  `guard` in `daemon/src/state/postgres.ts`.
 - **The ticket brief (DRY-53)** — [next section](#the-ticket-brief-dry-53).
   In-process, no daemon, seconds. Run them when touching
   `daemon/src/tracker/`.
@@ -2987,3 +2991,52 @@ Break a COPY of `daemon/` (with `node_modules` linked, as for DRY-110) and point
 `*` stopped early: the reader got in and killed the session the rest is about. The
 zeros are why every mode is run: `ownedBy` really is false for a stranger in
 `multi`, and the auth-off check only matters with auth off.
+
+## Which database errors start the cooldown (DRY-116)
+
+`store-errors.mts` holds both halves. A statement the database rejected (a taken
+account name, a NUL byte in a login name or a saved desk, a deadlock, a server
+limit) leaves `/healthz` ok
+and the next login working. A database that cannot be used (missing table,
+statement timeout, failed migration, stopped container) still cools down, and
+the window still widens 10s → 20s → 30s.
+
+```sh
+docker run -d --name dry116-pg -e POSTGRES_PASSWORD=dry116 \
+  -p 127.0.0.1:55426:5432 postgres:17-alpine
+(cd daemon && DRY116_PG_CONTAINER=dry116-pg \
+  DRY116_DATABASE_URL=postgres://postgres:dry116@127.0.0.1:55426/postgres \
+  node --import tsx ../scripts/verify/store-errors.mts)
+docker rm -fv dry116-pg
+```
+
+It drops the database's `public` schema and stops the container, so give it one
+of its own, without `--rm`. It takes about two minutes: the windows are
+constants, so it waits them out. The full run is **42 passed**.
+
+The outage here is a `docker stop`, which refuses instantly. That is enough to
+say which errors cool and nothing about what an outage costs in time; the
+partition is `timings.mts`.
+
+### Making sure this one still discriminates
+
+```sh
+mkdir /tmp/d116-base && git archive 5129e90 daemon package.json | tar -x -C /tmp/d116-base
+ln -s "$PWD/node_modules" /tmp/d116-base/node_modules
+ln -s "$PWD/daemon/node_modules" /tmp/d116-base/daemon/node_modules
+```
+
+`DAEMON_ROOT=/tmp/d116-base` against the unpatched daemon: **26 passed, 16
+failed**. Six are the taken name, five the NUL bytes, four the raised 40P01 and
+54000, and one the backoff that a rejected statement should have reset.
+
+
+One mutation at a time, each on a copy of the tree passed as `DAEMON_ROOT`:
+
+| mutation in `postgres.ts` | fails |
+|---|---|
+| a migration error is classified like a query error | 1 |
+| a rejected statement leaves the cooldown state alone | 1 |
+| class 42 counts as a healthy answer | 2 |
+| classes 40 and 54 are dropped from the list | 4 |
+| an error with no SQLSTATE counts as a healthy answer | 5 |
