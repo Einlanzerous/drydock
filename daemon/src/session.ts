@@ -1485,6 +1485,26 @@ export class PtySession {
     });
   }
 
+  /**
+   * Close a gate that was settled somewhere the daemon can't see (DRY-113).
+   * Nothing is decided here: the row says unanswered and no run is failed.
+   */
+  abandonGate(tool: string, input: unknown): void {
+    const asked = JSON.stringify(input);
+    for (const [requestId, gate] of this.pending) {
+      if (gate.tool !== tool || JSON.stringify(gate.input) !== asked) continue;
+      clearTimeout(gate.timer);
+      this.pending.delete(requestId);
+      this.settleTool(gate.callId, "unanswered");
+      this.announceGate(
+        { type: "permission-resolved", requestId, decision: "timeout" },
+        { type: "gate-resolved", sessionId: this.id, requestId, decision: "timeout" },
+      );
+      gate.resolve({ decision: "timeout" });
+      return;
+    }
+  }
+
   /** Supervised gates stay under the CLI's hook timeout; autonomous ones don't. */
   private permissionTimeoutMs(): number {
     return this.autonomous

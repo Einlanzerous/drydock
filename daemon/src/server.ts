@@ -1777,6 +1777,57 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // --- PermissionRequest and PostToolUse hook endpoints (DRY-113) ---
+    // MCP tools only (hooks.ts). The CLI runs PermissionRequest when it is about
+    // to ask, so a call the user's rules already allow never raises a gate.
+    if (
+      (pathname === "/hook/permissionrequest" || pathname === "/hook/posttooluse") &&
+      req.method === "POST"
+    ) {
+      const sessionId = (req.headers["x-drydock-session"] as string | undefined) ?? "";
+      const session = manager.get(sessionId);
+      const body = await readJson(req);
+      if (!session) {
+        return send(res, 404, { error: `unknown session ${sessionId}` });
+      }
+      if (!hookAuthorized(session, req)) {
+        log.warn("hook rejected — wrong or missing session key", { id: session.id });
+        return send(res, 401, { error: "bad session key" });
+      }
+      const tool = body.tool_name ?? "unknown";
+      const input = body.tool_input ?? {};
+      // The call ran (or failed), so whatever gate it had was answered in the
+      // terminal, where the daemon hears nothing else.
+      if (pathname === "/hook/posttooluse") {
+        session.abandonGate(tool, input);
+        return send(res, 200, {});
+      }
+      session.noteActivity(tool, input);
+      noteFromHook(session, body);
+      // The opposite of PreToolUse's mode handling. There a hands-off mode means
+      // the tool runs whatever we say; here, under `dontAsk`, the CLI is about to
+      // refuse, and an allow would grant what the user's mode withholds.
+      if (body.permission_mode === "dontAsk") return send(res, 200, {});
+      // Closed before we answered: the CLI killed the hook because the question
+      // was rejected in the terminal, or the turn was interrupted.
+      res.on("close", () => {
+        if (!res.writableFinished) session.abandonGate(tool, input);
+      });
+      const outcome = await session.requestPermission(tool, input);
+      if (outcome.decision === "timeout") {
+        return send(res, 200, {}); // the CLI's own dialog is still up
+      }
+      return send(res, 200, {
+        hookSpecificOutput: {
+          hookEventName: "PermissionRequest",
+          decision:
+            outcome.decision === "allow"
+              ? { behavior: "allow" }
+              : { behavior: "deny", message: outcome.reason?.trim() || "Denied in Drydock" },
+        },
+      });
+    }
+
     // --- Activity hook endpoint (DRY-49 action line) ---
     // A SECOND PreToolUse hook, matching the tools the gating one deliberately
     // does not (see hooks.ts). It exists because the rail's card would
