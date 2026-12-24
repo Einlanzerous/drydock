@@ -66,7 +66,12 @@ export type ServerMessage =
       type: "permission-resolved";
       requestId: string;
       decision: PermissionDecision | "timeout";
-    };
+    }
+  /**
+   * The PTY changed size (DRY-106). Sent ONLY to a client holding a read token:
+   * it has no pane of its own to fit, so nothing else would tell it to redraw.
+   */
+  | { type: "size"; cols: number; rows: number };
 
 /**
  * Daemon -> Client, over the shell-wide event stream (SSE `/api/events`).
@@ -372,4 +377,45 @@ export interface SessionInfo {
   failure?: RunFailure;
   /** Absolute path of the handoff document written when the run ended. */
   handoff?: string;
+}
+
+/**
+ * A session as a read token sees it (DRY-106): `GET /api/sessions` for a caller
+ * that may only watch.
+ *
+ * Every field is listed and filled in by hand, so adding one to `SessionInfo`
+ * sends nothing here until somebody decides it should. Left out on purpose:
+ * `args` and `cwd`, `handoff` (a host path), and the owner's account id and
+ * `visibility`, which mean nothing to a caller that is not an account.
+ */
+export interface ReaderSessionInfo
+  extends Pick<
+    SessionInfo,
+    | "id"
+    | "title"
+    | "command"
+    | "ticket"
+    | "branch"
+    | "worktree"
+    | "status"
+    | "exitCode"
+    | "idle"
+    | "cols"
+    | "rows"
+    | "createdAt"
+    | "pendingPermissions"
+    | "autonomous"
+    | "origin"
+    | "permissionMode"
+    | "ownerName"
+    | "activity"
+    | "failure"
+    | "model"
+  > {
+  /**
+   * How it ended, once it has, for a consumer that was away for the
+   * `session-exit`. A killed session leaves the list at once, so `stopped` in
+   * practice only ever arrives on that event.
+   */
+  endReason?: SessionEndOutcome;
 }

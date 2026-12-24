@@ -108,6 +108,8 @@ const agentPrompt = ref(LEGACY_AGENT_PROMPT);
  * takes `agentPrompt` above, which is what it always did.
  */
 const agentPrompts = ref<AgentPrompts>({});
+/** Who else can watch a ticketed run (DRY-106), for the ticket panel's note. */
+const watchers = ref<string[]>([]);
 
 // Tracker pull scope (DRY-30). Host defaults come from /api/tracker/info
 // (DRYDOCK_TRACKER_PROJECTS — fixed chips); user-added keys and the backlog
@@ -2135,6 +2137,7 @@ async function startDesk() {
     // Absent on a daemon older than DRY-99; `pickAgentPrompt` then falls back to
     // the ordinary prompt for every ticket, which is what that daemon expects.
     if (c?.desk?.agentPrompts) agentPrompts.value = c.desk.agentPrompts;
+    if (c?.watchers) watchers.value = c.watchers;
   });
   await runTicketPull();
   // Restore the saved arrangement before the first poll. reconcile() then keeps
@@ -2488,6 +2491,7 @@ onBeforeUnmount(stopDesk);
       :host-mode="hostRunMode"
       :agent-prompt="agentPrompt"
       :agent-prompts="agentPrompts"
+      :watchers="watchers"
       @focus="ticketZ = wm.allocZ()"
       @send="onSendTicket"
       @close="selectedTicket = null"
