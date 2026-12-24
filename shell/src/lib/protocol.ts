@@ -172,7 +172,58 @@ export type EventMessage =
        * registry entry is gone before the exit lands.
        */
       endReason: SessionEndOutcome;
-    };
+    }
+  /**
+   * A session's tool list grew, or one row changed state (DRY-110). Upsert by
+   * `call.id`. Sent to whoever may SEE the session, so it carries the summary
+   * row and never tool input. No catch-up frame: read
+   * `GET /api/sessions/:id/tools` after (re)connecting.
+   */
+  | { type: "tool-call"; sessionId: string; call: ToolCall };
+
+/**
+ * How Drydock answered one tool call (DRY-110).
+ *
+ * `ungated` — reported, never put to anyone (a Read).
+ * `waiting` — a gate is open.
+ * `approved` / `denied` — Drydock said so; `decidedBy` says who or what.
+ * `unanswered` — nobody answered here: a supervised gate timed out to the CLI's
+ * own prompt, or the session or daemon ended first. NOT a yes or a no.
+ */
+export type ToolCallState = "ungated" | "waiting" | "approved" | "denied" | "unanswered";
+
+/** `mode` is the permission mode; `timeout` only ever denies. */
+export type ToolCallDecider = "user" | "mode" | "always-allow" | "timeout";
+
+export interface ToolCall {
+  /** The CLI's `tool_use_id` where it sends one. */
+  id: string;
+  tool: string;
+  /** A few characters: a file's name, a command's verb. Absent rather than unsafe. */
+  target?: string;
+  /** Epoch ms first seen, on the daemon's clock. */
+  at: number;
+  state: ToolCallState;
+  decidedBy?: ToolCallDecider;
+}
+
+/** `GET /api/sessions/:id/tools` (DRY-110). */
+export interface ToolHistoryResponse {
+  id: string;
+  /** The daemon's clock, to measure `at` against. */
+  serverNow: number;
+  /** The most rows a session keeps. */
+  cap: number;
+  /**
+   * What this session's hooks report, so a short list is not read as a quiet
+   * agent. `gated`: only Bash, edits, writes and WebFetch. `reported`: those
+   * plus reads, searches and subagents (autonomous runs). `none`: not a Claude
+   * Code session. No value includes MCP tools.
+   */
+  coverage: "gated" | "reported" | "none";
+  /** Newest first. */
+  calls: ToolCall[];
+}
 
 /**
  * How a session ended, in the vocabulary the daemon can actually establish.
@@ -313,6 +364,11 @@ export interface SessionInfo {
    * which is exactly what the rail reads as "starting".
    */
   activity?: string;
+  /**
+   * The model the CLI last named in a hook (DRY-110). Absent until one has, and
+   * for anything that isn't Claude Code; never guessed from the arguments.
+   */
+  model?: string;
   failure?: RunFailure;
   /** Absolute path of the handoff document written when the run ended. */
   handoff?: string;

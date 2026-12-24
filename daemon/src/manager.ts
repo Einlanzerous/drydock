@@ -11,6 +11,7 @@ import {
   type RunEndReason,
   type SessionEndNotifier,
   type SpawnOptions,
+  type ToolNotifier,
 } from "./session.js";
 
 /** In-memory registry of live sessions. One per wrapped CLI / shell. */
@@ -43,6 +44,26 @@ export class SessionManager {
   onGate(listener: (event: GateEvent) => void): () => void {
     this.gateListeners.add(listener);
     return () => this.gateListeners.delete(listener);
+  }
+
+  /** Tool-list changes across every session, same shape as the gates (DRY-110). */
+  private readonly toolListeners = new Set<ToolNotifier>();
+
+  onToolCall(listener: ToolNotifier): () => void {
+    this.toolListeners.add(listener);
+    return () => this.toolListeners.delete(listener);
+  }
+
+  private emitToolCall(...[session, call]: Parameters<ToolNotifier>): void {
+    for (const listener of this.toolListeners) {
+      // Called from inside the gate path, so a throwing subscriber would take
+      // the hook's answer with it.
+      try {
+        listener(session, call);
+      } catch (err) {
+        log.warn("tool-call listener threw", { id: session.id, err: String(err) });
+      }
+    }
   }
 
   private emitGate(event: GateEvent): void {
@@ -274,12 +295,13 @@ export class SessionManager {
     }
   }
 
-  /** The three notifiers every PtySession factory takes, in order. */
-  private listeners(): [GateNotifier, RunEndNotifier, SessionEndNotifier] {
+  /** The notifiers every PtySession factory takes, in order. */
+  private listeners(): [GateNotifier, RunEndNotifier, SessionEndNotifier, ToolNotifier] {
     return [
       (event) => this.emitGate(event),
       (s, reason) => this.emitRunEnd(s, reason),
       (s) => this.emitSessionEnd(s),
+      (s, call) => this.emitToolCall(s, call),
     ];
   }
 

@@ -8,6 +8,7 @@
 //   <id>.exit.json     written by the supervisor when the child exits
 //   <id>.scrollback    the ring buffer, flushed once on exit
 //   <id>.log           the supervisor's own stdio
+//   <id>.tools         recent tool calls and the model (DRY-110; never input)
 //
 // WHY A DIRECTORY AND NOT THE STATE STORE. It has to be readable at boot with
 // no database — that's the default install, and DRY-28's `PostgresStore`
@@ -28,6 +29,7 @@ import * as path from "node:path";
 import { CONFIG } from "./config.js";
 import { log } from "./log.js";
 import { expandHome } from "./repos.js";
+import type { ToolHistoryFile } from "./tool-history.js";
 import {
   PROTOCOL_VERSION,
   SUFFIX,
@@ -54,6 +56,7 @@ export interface SessionPaths {
   exit: string;
   scrollback: string;
   log: string;
+  tools: string;
 }
 
 let ensured = false;
@@ -107,6 +110,7 @@ export function sessionPaths(id: string): SessionPaths {
     exit: path.join(dir, `${id}${SUFFIX.exit}`),
     scrollback: path.join(dir, `${id}${SUFFIX.scrollback}`),
     log: path.join(dir, `${id}${SUFFIX.log}`),
+    tools: path.join(dir, `${id}${SUFFIX.tools}`),
   };
 }
 
@@ -221,10 +225,26 @@ export function readScrollback(id: string): Buffer | undefined {
   }
 }
 
+/** Write-then-rename and owner-only, as writeMeta. Throws; the caller decides. */
+export function writeToolHistory(id: string, saved: ToolHistoryFile): void {
+  const file = sessionPaths(id).tools;
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(saved), { mode: OWNER_ONLY });
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+export function readToolHistory(id: string): ToolHistoryFile | undefined {
+  try {
+    const saved = JSON.parse(fs.readFileSync(sessionPaths(id).tools, "utf8")) as ToolHistoryFile;
+    return Array.isArray(saved?.calls) ? saved : undefined;
+  } catch {
+    return undefined; // none yet, or unreadable: an empty list, not a lost session
+  }
+}
+
 /** Drop every file for a session. Called once its record is safely in memory. */
 export function forget(id: string): void {
   const p = sessionPaths(id);
-  for (const file of [p.meta, p.exit, p.scrollback, p.sock, p.log]) {
+  for (const file of [p.meta, p.exit, p.scrollback, p.sock, p.log, p.tools, `${p.tools}.tmp`]) {
     try {
       fs.unlinkSync(file);
     } catch {

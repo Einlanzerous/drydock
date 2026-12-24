@@ -1,13 +1,21 @@
 import * as os from "node:os";
+import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
 import { CONFIG } from "./config.js";
 import { CLAUDE_SETTINGS_PATH, CLAUDE_SETTINGS_PATH_AUTONOMOUS } from "./hooks.js";
 import { log } from "./log.js";
-import { assertSocketPathFits, forget, writeMeta } from "./sessions-dir.js";
+import {
+  assertSocketPathFits,
+  forget,
+  readToolHistory,
+  writeMeta,
+  writeToolHistory,
+} from "./sessions-dir.js";
 import { SupervisorLink } from "./supervisor/link.js";
 import { PROTOCOL_VERSION, type SessionMeta } from "./supervisor/wire.js";
 import type { SessionStart } from "./state/types.js";
+import { TOOL_HISTORY_CAP, ToolHistory } from "./tool-history.js";
 import type {
   EventMessage,
   PendingGate,
@@ -20,6 +28,10 @@ import type {
   SessionInfo,
   SessionStatus,
   SessionVisibility,
+  ToolCall,
+  ToolCallDecider,
+  ToolCallState,
+  ToolHistoryResponse,
 } from "./protocol.js";
 
 /**
@@ -327,6 +339,8 @@ interface PendingPermission {
   requestedAt: number;
   resolve: (outcome: PermissionOutcome) => void;
   timer: NodeJS.Timeout;
+  /** This gate's row in the tool history (DRY-110). */
+  callId: string;
 }
 
 /**
@@ -335,6 +349,13 @@ interface PendingPermission {
  * the session has no pane — the entire point of DRY-50.
  */
 export type GateNotifier = (event: GateEvent) => void;
+
+/**
+ * Told when the tool list grows or a row changes (DRY-110). Handed the session
+ * itself because `/kill` drops it from the registry before its open gates are
+ * closed, and there would be nothing left to check visibility against.
+ */
+export type ToolNotifier = (session: PtySession, call: ToolCall) => void;
 
 /** Derived, not restated: these ARE the stream's gate variants. */
 export type GateEvent = Extract<EventMessage, { type: "gate-open" | "gate-resolved" }>;
@@ -454,6 +475,9 @@ export class PtySession {
   private activity?: string;
   private failure?: RunFailure;
   private handoff?: string;
+  /** Recent tool calls and the model the CLI last named (DRY-110). */
+  private readonly tools = new ToolHistory();
+  private model?: string;
   /**
    * Tools this run has been told to stop asking about ("Always allow Bash",
    * deferred here from DRY-50). Session-scoped AND tool-scoped, held in memory
@@ -473,6 +497,7 @@ export class PtySession {
     private readonly notifyGate: GateNotifier = () => {},
     private readonly notifyRunEnd: RunEndNotifier = () => {},
     private readonly notifyEnded: SessionEndNotifier = () => {},
+    private readonly notifyTool: ToolNotifier = () => {},
   ) {
     this.id = meta.id;
     this.createdAt = meta.createdAt;
@@ -600,6 +625,7 @@ export class PtySession {
     notifyGate: GateNotifier = () => {},
     notifyRunEnd: RunEndNotifier = () => {},
     notifyEnded: SessionEndNotifier = () => {},
+    notifyTool: ToolNotifier = () => {},
   ): Promise<PtySession> {
     const id = randomUUID();
     assertSocketPathFits(id);
@@ -658,7 +684,7 @@ export class PtySession {
     };
 
     const link = await SupervisorLink.start(meta);
-    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded);
+    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded, notifyTool);
     // `bind` takes the link's buffered replay, which is what this path used to
     // skip (DRY-79) — see its comment. Not the SIZES, though, which is the half
     // of `adopt` that must not be copied here: it takes `hello.cols`/`rows`
@@ -711,8 +737,11 @@ export class PtySession {
     notifyGate: GateNotifier = () => {},
     notifyRunEnd: RunEndNotifier = () => {},
     notifyEnded: SessionEndNotifier = () => {},
+    notifyTool: ToolNotifier = () => {},
   ): PtySession {
-    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded);
+    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded, notifyTool);
+    // Before `bind`, which can deliver the exit that closes and forgets it all.
+    session.restoreTools();
     // Whatever size the last client negotiated, not what the spawn asked for.
     session.cols = link.hello.cols;
     session.rows = link.hello.rows;
@@ -755,8 +784,9 @@ export class PtySession {
     notifyGate: GateNotifier = () => {},
     notifyRunEnd: RunEndNotifier = () => {},
     notifyEnded: SessionEndNotifier = () => {},
+    notifyTool: ToolNotifier = () => {},
   ): PtySession {
-    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded);
+    const session = new PtySession(meta, notifyGate, notifyRunEnd, notifyEnded, notifyTool);
     if (scrollback) session.seedScrollback(scrollback);
     // Same as `adopt`: this is the supervisor's flushed ring, and whether it
     // had trimmed before the flush is not knowable from here (DRY-63).
@@ -1016,6 +1046,7 @@ export class PtySession {
       );
       p.resolve({ decision: "timeout" });
       this.pending.delete(requestId);
+      this.settleTool(p.callId, "unanswered");
     }
     this.announceRunEnd(
       this.failure ? "failed" : this.stoppedByRequest ? "stopped" : "finished",
@@ -1180,6 +1211,82 @@ export class PtySession {
     this.activity = describeToolCall(tool, input);
   }
 
+  // --- tool history (DRY-110) ---------------------------------------------
+
+  /**
+   * One tool call, recorded once. The caller says how it was answered: a row is
+   * only ever `approved` because this daemon said allow, never because nobody
+   * said otherwise.
+   */
+  noteToolCall(
+    tool: unknown,
+    input: unknown,
+    toolUseId: unknown,
+    state: ToolCallState,
+    decidedBy?: ToolCallDecider,
+  ): string {
+    const call = this.tools.record(tool, input, toolUseId, state, decidedBy);
+    this.saveTools();
+    this.notifyTool(this, call);
+    return call.id;
+  }
+
+  private settleTool(id: string, state: ToolCallState, decidedBy?: ToolCallDecider): void {
+    const call = this.tools.settle(id, state, decidedBy);
+    if (!call) return;
+    this.saveTools();
+    this.notifyTool(this, call);
+  }
+
+  /** The model a hook just named. Kept until another one is. */
+  noteModel(model: string | undefined): void {
+    if (!model || model === this.model) return;
+    this.model = model;
+    this.saveTools();
+  }
+
+  toolHistory(): ToolHistoryResponse {
+    return {
+      id: this.id,
+      serverNow: Date.now(),
+      cap: TOOL_HISTORY_CAP,
+      coverage: this.toolCoverage(),
+      calls: this.tools.newestFirst(),
+    };
+  }
+
+  /**
+   * Which calls this session's hooks tell us about, so a short list is not read
+   * as a quiet agent. Read off the argv, which outlives Take-over and restarts:
+   * the settings file is fixed when the CLI starts (hooks.ts).
+   */
+  private toolCoverage(): ToolHistoryResponse["coverage"] {
+    if (this.command !== "claude") return "none";
+    const settings = path.basename(CLAUDE_SETTINGS_PATH_AUTONOMOUS);
+    return this.exec.args.some((a) => path.basename(a) === settings) ? "reported" : "gated";
+  }
+
+  private restoreTools(): void {
+    const saved = readToolHistory(this.id);
+    if (!saved) return;
+    this.tools.restore(saved);
+    this.model = saved.model;
+    this.saveTools();
+  }
+
+  /**
+   * Written on every change, not debounced: the file is a few KiB, and the row
+   * that matters most after a restart is the one written a moment before it.
+   */
+  private saveTools(): void {
+    if (this.forgotten) return;
+    try {
+      writeToolHistory(this.id, { model: this.model, calls: this.tools.entries() });
+    } catch (err) {
+      log.warn("could not save the tool history", { id: this.id, err: String(err) });
+    }
+  }
+
   /** Attach a client: replay scrollback, then stream live + any open gates. */
   attach(ws: WebSocket): void {
     this.clients.add(ws);
@@ -1326,7 +1433,11 @@ export class PtySession {
    * clicks approve/deny — or when we hit our own timeout (caller then defers to
    * the CLI's normal flow).
    */
-  requestPermission(tool: string, input: unknown): Promise<PermissionOutcome> {
+  requestPermission(
+    tool: string,
+    input: unknown,
+    toolUseId?: unknown,
+  ): Promise<PermissionOutcome> {
     // A tool gate means the agent is mid-turn, not idle — the permission overlay
     // is its own attention signal, so drop any stale "your turn" flag.
     this.clearIdle();
@@ -1338,6 +1449,7 @@ export class PtySession {
     // is ever raised, nothing flashes on the rail, and no surface has to learn
     // about a gate that resolves in the same tick (DRY-50's bug class).
     if (this.allowedTools.has(tool)) {
+      this.noteToolCall(tool, input, toolUseId, "approved", "always-allow");
       return Promise.resolve({
         decision: "allow",
         reason: `Always-allowed for this run (${tool})`,
@@ -1346,10 +1458,17 @@ export class PtySession {
 
     const requestId = randomUUID();
     const requestedAt = Date.now();
+    const callId = this.noteToolCall(tool, input, toolUseId, "waiting");
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
-        if (this.autonomous) return this.failUnanswered(requestId, tool, resolve);
+        if (this.autonomous) {
+          // Drydock itself answers deny here, so the row says so.
+          this.settleTool(callId, "denied", "timeout");
+          return this.failUnanswered(requestId, tool, resolve);
+        }
+        // Handed back to the CLI's own prompt, where the answer is never heard.
+        this.settleTool(callId, "unanswered");
         this.announceGate(
           { type: "permission-resolved", requestId, decision: "timeout" },
           { type: "gate-resolved", sessionId: this.id, requestId, decision: "timeout" },
@@ -1357,7 +1476,7 @@ export class PtySession {
         resolve({ decision: "timeout" });
       }, this.permissionTimeoutMs());
 
-      this.pending.set(requestId, { tool, input, requestedAt, resolve, timer });
+      this.pending.set(requestId, { tool, input, requestedAt, resolve, timer, callId });
       const gate: PendingGate = { requestId, tool, input, requestedAt };
       this.announceGate(
         { type: "permission-request", ...gate },
@@ -1428,6 +1547,7 @@ export class PtySession {
       { type: "permission-resolved", requestId, decision },
       { type: "gate-resolved", sessionId: this.id, requestId, decision },
     );
+    this.settleTool(p.callId, decision === "allow" ? "approved" : "denied", "user");
     p.resolve({ decision, reason });
     return true;
   }
@@ -1456,6 +1576,7 @@ export class PtySession {
       owner: this.owner,
       ownerName: this.ownerName,
       visibility: this.visibility,
+      model: this.model,
       activity: this.activity,
       failure: this.failure,
       handoff: this.handoff,
