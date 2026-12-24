@@ -22,12 +22,18 @@ import {
 } from "./lib/auth.js";
 import { chordLetter } from "./lib/keys.js";
 import { LEGACY_AGENT_PROMPT, type AgentPrompts } from "./lib/agent-prompt.js";
+import { dropSessionLink, sessionLinkId } from "./lib/sessionLink.js";
 import { openGates, startGateStream, stopGateStream } from "./composables/gateStore.js";
 import { askToNotify, notifyGate, useAttention } from "./composables/attention.js";
 import { isFinished, runState } from "./composables/runState.js";
 import { clearNotice, noticeList, setNotice } from "./composables/notices.js";
 import { useToastStack, type Toast } from "./composables/toasts.js";
-import { useWindowManager, type LayoutMode, type Win } from "./composables/useWindowManager.js";
+import {
+  RAIL_HEIGHT,
+  useWindowManager,
+  type LayoutMode,
+  type Win,
+} from "./composables/useWindowManager.js";
 import { forgetLocalLayout } from "./composables/layoutStore.js";
 import {
   DAEMON_HTTP,
@@ -182,6 +188,16 @@ const actionError = ref<string | null>(null);
 const actionNote = ref<string | null>(null);
 
 /**
+ * The answer to a session link that names nothing this viewer can have (DRY-108).
+ *
+ * ONE sentence for "ended" and "not yours", and no id in it. The daemon keeps
+ * those two apart from nobody (DRY-27), so the shell must not either.
+ */
+const LINK_UNAVAILABLE =
+  "That link's session isn't available here. It has ended, or it isn't one you can see.";
+const linkNote = ref<string | null>(null);
+
+/**
  * The four status surfaces as one overlay (DRY-100). They are DERIVED from their
  * owners rather than copied out of them — `composables/toasts.ts` says why, and
  * how a condition's ✕ differs from an event's. The order below is only the
@@ -209,6 +225,16 @@ const { toasts, dismiss: dismissToast } = useToastStack((): Toast[] => [
         },
       ]
     : []),
+  ...(linkNote.value
+    ? [
+        {
+          key: "session-link",
+          kind: "note" as const,
+          text: linkNote.value,
+          onDismiss: () => (linkNote.value = null),
+        },
+      ]
+    : []),
   ...noticeList.value.map((n) => ({
     key: `notice:${n.key}`,
     kind: "notice" as const,
@@ -224,7 +250,11 @@ const doc = ref<{ sessionId: string; path: string } | null>(null);
 const docZ = ref(0);
 function openSessionFile(sessionId: string, path: string) {
   doc.value = { sessionId, path };
-  docZ.value = wm.allocZ();
+  raiseDoc();
+}
+/** A linked view sits above every window, so a doc opened from it goes higher. */
+function raiseDoc() {
+  docZ.value = linkView.value ? LINK_Z + 1 : wm.allocZ();
 }
 
 // Live per-session state. Daemon poll discovers sessions + gives a status/pending
@@ -557,14 +587,131 @@ const userFocusedId = ref<string | null>(null);
 
 /** Raise a window because somebody clicked it. */
 function focusWindow(id: string): void {
+  // The linked view is already on top, and raising its window would write a new
+  // z-order into the shared desk for a click inside a view that is only a look
+  // (DRY-108).
+  if (linkView.value?.winId === id) return;
+  leaveLink();
   userFocusedId.value = id;
   wm.bringFront(id);
 }
 
 /** Bring one back from the dock, likewise on purpose. */
 function restoreWindow(id: string): void {
+  leaveLink();
   userFocusedId.value = id;
   wm.restore(id);
+}
+
+// --- a link to one session (DRY-108) ----------------------------------------
+// The linked session is shown in a VIEW laid over the desk, and nothing here
+// writes to `wm`. The saved desk is shared and last write wins (DRY-101), so
+// restoring a docked window, raising a buried one or adding one for an unwatched
+// run — the obvious ways to bring a session into view — would each rearrange
+// every other device's desk because somebody followed a link.
+
+/** Above every window, below the rail (9000) so a gate panel stays on top. */
+const LINK_Z = 7900;
+
+const linkView = ref<{
+  /** The window id: a workspace's agent, even when the link named its zsh. */
+  winId: string;
+  sessionId: string;
+  /** A window for a session the desk has none for. Never enters `wm.windows`. */
+  transient: Win;
+} | null>(null);
+
+/** An autonomous run whose gate the rail should put in its panel. */
+const wantedGate = ref<string | null>(null);
+
+function leaveLink(): void {
+  wantedGate.value = null;
+  const view = linkView.value;
+  if (!view) return;
+  linkView.value = null;
+  // Keys must not keep going to a window that no longer looks focused.
+  const el = document.activeElement as HTMLElement | null;
+  if (el?.closest(`[data-win="${CSS.escape(view.winId)}"]`)) el.blur();
+  // The pane is unmounting, so its live overrides would shadow the poll —
+  // the same reason as minimizeWindow's.
+  const win = wm.windows.find((w) => w.id === view.winId);
+  if (!win) delete live[view.winId];
+  else if (win.minimized && live[view.winId]) {
+    live[view.winId].attention = undefined;
+    live[view.winId].idle = undefined;
+  }
+}
+
+/**
+ * Honour the address bar's session link, against a list just fetched.
+ *
+ * Called from `refresh`, so a link waits for whatever stands between it and a
+ * successful list — the sign-in step, a daemon that is down — and stays in the
+ * URL until then.
+ */
+function openSessionLink(list: SessionInfo[]): void {
+  const id = sessionLinkId();
+  if (id === null) return;
+  dropSessionLink();
+  leaveLink();
+  linkNote.value = null;
+  // Exited but still listed is SHOWN: its scrollback is what the run-end
+  // comment's link is for. Ended means gone from this list.
+  const session = list.find((s) => s.id === id);
+  if (!session) {
+    linkNote.value = LINK_UNAVAILABLE;
+    return;
+  }
+  const win = wm.windows.find((w) => w.id === id || w.shellId === id);
+  // A run with no window on screen answers its gates in the rail's panel, which
+  // carries the deny reason and "always allow" that a pane's prompt does not.
+  // Same as clicking its card.
+  if (
+    session.autonomous &&
+    (!win || win.minimized) &&
+    session.pendingPermissions > 0 &&
+    !isForeign(session)
+  ) {
+    wantedGate.value = id;
+    return;
+  }
+  (document.activeElement as HTMLElement | null)?.blur();
+  const winId = win?.id ?? id;
+  linkView.value = {
+    winId,
+    sessionId: id,
+    transient: {
+      id: winId,
+      kind: "terminal",
+      type: session.command === "claude" ? "agent" : "bash",
+      title: session.command === "claude" ? "claude-code" : session.command,
+      ticket: session.ticket,
+      repo: basename(session.cwd),
+      x: 0,
+      y: 0,
+      w: 0,
+      h: 0,
+      z: LINK_Z,
+      minimized: false,
+    },
+  };
+  // A pane mounting now claims the keyboard itself (`active`); one already on
+  // the desk has to be handed it.
+  void nextTick(() => {
+    document
+      .querySelector<HTMLElement>(`[data-win="${CSS.escape(winId)}"] .xterm-helper-textarea`)
+      ?.focus({ preventScroll: true });
+  });
+}
+
+/** The session the link view is of, or is about to be: DRY-60 must not take it. */
+function isLinked(windowId: string): boolean {
+  return linkView.value?.winId === windowId || sessionLinkId() === windowId;
+}
+
+function onHashChange(): void {
+  // Ask again rather than answer from the last poll: a link can be newer than it.
+  if (sessionLinkId() !== null) void refresh();
 }
 
 // Everything this desk remembers about a window, forgotten in one place. No
@@ -594,6 +741,7 @@ function forgetWindow(id: string) {
   delete live[id];
   // A window nobody can see is not a window somebody is in (DRY-60).
   if (userFocusedId.value === id) userFocusedId.value = null;
+  if (linkView.value?.winId === id) leaveLink();
 }
 
 // Drop a window from the desk. For a workspace, its co-located shell PTY has no
@@ -824,9 +972,9 @@ function sweepFinished(list: SessionInfo[]): void {
   const candidates = clearable(list);
   const stamped = new Set<string>();
   for (const { session, win } of candidates) {
-    // Two exemptions the BUTTON doesn't take, because both mark a window
-    // somebody placed deliberately — and only the automatic path is at risk of
-    // taking one out from under them:
+    // Exemptions the BUTTON doesn't take, because each marks a session somebody
+    // chose to have there — and only the automatic path is at risk of taking one
+    // out from under them:
     //
     //  - the window they are in. It gets no clock at all, not a restarting one:
     //    the latter also survives the sweep, but renders a window sitting there
@@ -837,7 +985,9 @@ function sweepFinished(list: SessionInfo[]): void {
     //    and a dock item has nowhere to render a countdown — so sweeping one is
     //    the only removal on this desk that could happen with no warning
     //    anywhere. `Clear finished` still takes them, and still counts them.
-    if (userFocusedId.value === session.id || win?.minimized) continue;
+    //  - the session a link opened, which is on screen whatever its window says
+    //    (DRY-108). A run-end comment's link leads to exactly a finished one.
+    if (userFocusedId.value === session.id || win?.minimized || isLinked(session.id)) continue;
     stamped.add(session.id);
     if (visible) finishedSeenAt[session.id] ??= at;
   }
@@ -1268,6 +1418,11 @@ async function refresh() {
     // (focus, a workspace's live shell) that reconcile has just brought up to
     // date, and a window added this tick must not be swept before it exists.
     sweepFinished(list);
+    // Last: the view is chosen from the windows reconcile just settled.
+    openSessionLink(list);
+    if (wantedGate.value && !sessionsById[wantedGate.value]?.pendingPermissions) {
+      wantedGate.value = null;
+    }
     error.value = null;
   } catch (e) {
     // Names the daemon it actually tried, not the dev default: this toast is
@@ -1513,6 +1668,7 @@ function onWorkspacePatch(id: string, patch: Partial<Win>) {
 // spawn happens from there once you've read it and hit "Send to agent".
 function openTicket(t: Ticket) {
   closePalette();
+  leaveLink(); // the panel would open underneath the view
   selectedTicket.value = t;
   ticketZ.value = wm.allocZ(); // land it on top of the current windows
 }
@@ -1592,6 +1748,11 @@ async function spawnAutonomous(opts: {
 // the still-alive daemon session and re-adds the window — minimize→dock is the
 // "keep running" path, the X means done.
 async function closeWindow(id: string) {
+  // A view of a session with no window: closing it closes the view (DRY-108).
+  if (linkView.value?.winId === id && !wm.windows.some((w) => w.id === id)) {
+    leaveLink();
+    return;
+  }
   // Closing a WATCHED run's window stops watching it; it does not end the run
   // (DRY-49). The X means "done with this window", and for an autonomous run
   // the window was only ever a viewport onto something whose home is the rail —
@@ -1629,7 +1790,29 @@ async function closeWindow(id: string) {
 
 // --- visible windows + computed rects ---
 const rects = computed(() => wm.computeRects());
-const visible = computed(() => wm.windows.filter((w) => !w.minimized));
+/** The desk's windows, plus whatever the link view needs on screen. */
+const visible = computed(() => {
+  const view = linkView.value;
+  const list = wm.windows.filter((w) => !w.minimized || w.id === view?.winId);
+  if (view && !wm.windows.some((w) => w.id === view.winId)) list.push(view.transient);
+  return list;
+});
+/** Where the keyboard belongs: the linked view while it is up. */
+const activeId = computed(() => linkView.value?.winId ?? wm.focusedId.value);
+const linkRect = computed(() => ({
+  x: 24,
+  y: 46,
+  w: wm.desk.w - 48,
+  h: wm.desk.h - 46 - RAIL_HEIGHT - 6,
+  z: LINK_Z,
+}));
+
+// Ends with its session, and with any change to how the desk is laid out.
+watch(
+  () => linkView.value && !sessionsById[linkView.value.sessionId],
+  (gone) => gone && leaveLink(),
+);
+watch(wm.layout, leaveLink);
 const sessionList = computed(() => Object.values(sessionsById));
 
 // NB which sessions have a pane is NOT computed here. TerminalPane claims and
@@ -1682,6 +1865,7 @@ const sweepAt = computed<Record<string, number>>(() => {
 function watchRun(sessionId: string): void {
   const s = sessionsById[sessionId];
   if (!s) return;
+  leaveLink();
   wm.add({
     id: s.id,
     type: s.command === "claude" ? "agent" : "bash",
@@ -1790,7 +1974,7 @@ watch(openGates, (gates) => {
 });
 
 const focusedRepo = computed(() => {
-  const w = wm.windows.find((x) => x.id === wm.focusedId.value);
+  const w = visible.value.find((x) => x.id === activeId.value);
   return w ? `~/${w.repo}` : "no session";
 });
 
@@ -1987,6 +2171,9 @@ async function startDesk() {
   // bubble, so we have to claim it on the way down (DRY-43).
   window.addEventListener("keydown", onKey, true);
   document.addEventListener("visibilitychange", onVisibility);
+  // Only now: a refresh before the desk is hydrated would rebuild it from
+  // scratch. A link already in the URL was answered by the first one above.
+  window.addEventListener("hashchange", onHashChange);
 }
 
 /**
@@ -2010,11 +2197,14 @@ function stopDesk() {
   deskObs = null;
   window.removeEventListener("keydown", onKey, true);
   document.removeEventListener("visibilitychange", onVisibility);
+  window.removeEventListener("hashchange", onHashChange);
 }
 
 /** Sign-out also clears what's on screen — see stopDesk. */
 function forgetDesk() {
   stopDesk();
+  leaveLink();
+  linkNote.value = null;
   for (const w of [...wm.windows]) wm.remove(w.id);
   for (const id of Object.keys(sessionsById)) delete sessionsById[id];
   tickets.value = [];
@@ -2189,22 +2379,31 @@ onBeforeUnmount(stopDesk);
           it keeps running in the daemon even if you close this tab.
         </p>
 
+        <!-- DRY-108: what a session link opens over. The window above it is the
+             desk's own where there is one, so no session gets a second pane. -->
+        <div v-if="linkView" class="link-backdrop" @click.self="leaveLink">
+          <button class="ghost" @click="leaveLink">← Back to desk</button>
+        </div>
+
         <WindowFrame
           v-for="w in visible"
           :key="w.id"
+          :data-win="w.id"
+          :data-linked="linkView?.winId === w.id || undefined"
           :win="w"
-          :rect="rects[w.id]"
-          :layout="wm.layout.value"
-          :focused="wm.focusedId.value === w.id"
+          :rect="linkView?.winId === w.id ? linkRect : rects[w.id]"
+          :layout="linkView?.winId === w.id ? 'focus' : wm.layout.value"
+          :minimize-title="linkView?.winId === w.id ? 'Back to desk' : undefined"
+          :focused="activeId === w.id"
           :status-color="winStatus(w.id).c"
           :status-glow="winStatus(w.id).g"
           :attention="winStatus(w.id).attention"
           :status-tag="winStatus(w.id).tag"
           :dragging="wm.isDragging()"
           @focus="focusWindow(w.id)"
-          @drag-start="(e) => wm.startDrag(e, w.id)"
+          @drag-start="(e) => linkView?.winId !== w.id && wm.startDrag(e, w.id)"
           @resize-start="(e) => wm.startResize(e, w.id)"
-          @minimize="minimizeWindow(w.id)"
+          @minimize="linkView?.winId === w.id ? leaveLink() : minimizeWindow(w.id)"
           @close="closeWindow(w.id)"
         >
           <WorkspacePane
@@ -2212,7 +2411,7 @@ onBeforeUnmount(stopDesk);
             :win="w"
             :agent-session="sessionsById[w.id]"
             :shell-session="w.shellId ? sessionsById[w.shellId] : undefined"
-            :active="wm.focusedId.value === w.id"
+            :active="activeId === w.id"
             @status="onStatus"
             @attention="onAttention"
             @idle="onIdle"
@@ -2222,7 +2421,7 @@ onBeforeUnmount(stopDesk);
           <TerminalPane
             v-else-if="sessionsById[w.id]"
             :session="sessionsById[w.id]"
-            :active="wm.focusedId.value === w.id"
+            :active="activeId === w.id"
             :read-only="isForeign(sessionsById[w.id])"
             @status="onStatus"
             @attention="onAttention"
@@ -2262,6 +2461,8 @@ onBeforeUnmount(stopDesk);
           :sweep-at="sweepAt"
           :sweep-after-ms="clearFinishedAfterMs"
           :desk-height="wm.desk.h"
+          :wanted-gate="wantedGate"
+          @gate-shown="wantedGate = null"
           @watch="watchRun"
           @take-over="takeOver"
           @dismiss="dismissRun"
@@ -2297,7 +2498,7 @@ onBeforeUnmount(stopDesk);
       :session-id="doc.sessionId"
       :path="doc.path"
       :z="docZ"
-      @focus="docZ = wm.allocZ()"
+      @focus="raiseDoc"
       @close="doc = null"
     />
   </div>
@@ -2593,6 +2794,18 @@ onBeforeUnmount(stopDesk);
   background: #0a0c0f;
   background-image: radial-gradient(#ffffff09 1px, transparent 1px);
   background-size: 26px 26px;
+}
+.link-backdrop {
+  position: absolute;
+  inset: 0;
+  /* LINK_Z - 1. */
+  z-index: 7899;
+  background: #0a0c0fd9;
+}
+.link-backdrop .ghost {
+  position: absolute;
+  top: 6px;
+  left: 24px;
 }
 .hint {
   position: absolute;

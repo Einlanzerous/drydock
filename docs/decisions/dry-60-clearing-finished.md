@@ -63,6 +63,9 @@ The traps:
    and it contradicts the rail's stated contract for that lane ("you put them
    here and you're coming back; they never change unless you touch them"). The
    sweep skips minimized windows; `Clear finished` still counts and takes them.
+   Since DRY-108 the session a link opened is exempt too, for as long as its
+   view is up, whatever its window says: the run-end comment links to a
+   finished run, and sweeping what somebody is reading would be the worst case.
 5. **The rail HIDES the countdown by density, which is backwards — and the
    obvious fix trades it for something no better.** `.meta` is `display:none`
    from four cards up (`.card.compact .meta`) and `loud` is false for

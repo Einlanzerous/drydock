@@ -36,6 +36,7 @@
     "verify/race.mts",
     "verify/review-mode-prompt.mts",
     "verify/roam.mts",
+    "verify/session-link.mts",
     "verify/sidebar.mts",
     "verify/spawn-layout.mts",
     "verify/surface.mts",
