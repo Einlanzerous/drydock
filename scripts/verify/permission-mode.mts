@@ -89,6 +89,13 @@ async function start(): Promise<void> {
     cwd: path.join(ROOT, "daemon"),
     env: {
       ...clean,
+      // Empty rather than absent: a key left unset is one the checkout's `.env`
+      // fills in (daemon/src/env.ts).
+      DRYDOCK_DATABASE_URL: "",
+      DRYDOCK_MULTI_USER: "",
+      DRYDOCK_AUTH_PASSWORD: "",
+      DRYDOCK_AUTH_PASSWORD_HASH: "",
+      DRYDOCK_AUTONOMOUS_PERMISSION_MODE: "",
       PATH: `${VERIFY}/bin:${process.env.PATH}`,
       // The daemon writes the CLI's settings files into os.tmpdir(), which every
       // daemon on this host shares. A throwaway must not rewrite prod's.

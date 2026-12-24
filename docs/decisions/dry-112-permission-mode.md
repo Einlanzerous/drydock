@@ -33,6 +33,8 @@ the bug).
   project's agent definition with its own `permissionMode`) is still honoured.
 - The host's `permissions.allow` rules are unaffected. A Drydock gate is raised
   by `PreToolUse` regardless.
+- `mcp__*` tools are not in the gate's matcher (DRY-113), so in `default` mode one
+  that is not already allowed can prompt in the terminal instead.
 - Sessions already running keep the command line they were started with.
 
 ## Verify

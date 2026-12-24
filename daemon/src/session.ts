@@ -2,9 +2,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { WebSocket } from "ws";
-import { CONFIG, cliPermissionMode } from "./config.js";
+import { CONFIG } from "./config.js";
 import { CLAUDE_SETTINGS_PATH, CLAUDE_SETTINGS_PATH_AUTONOMOUS } from "./hooks.js";
 import { log } from "./log.js";
+import { cliPermissionMode } from "./config.js";
 import {
   assertSocketPathFits,
   forget,
