@@ -21,7 +21,8 @@ Under `dontAsk` the hook still answers nothing.
 The CLI runs a `Bash` matcher for `Monitor` and reports the call as `Bash`, with
 only `command` and `description`. Listing `Monitor` in the matcher makes it
 report `Monitor` with the whole input, the same one `PermissionRequest` carries.
-So it takes one approval, and the gate shows `persistent` and the timeout.
+So it takes one approval, and the gate holds `persistent` and the timeout: a pane's
+prompt prints them, the rail's panel shows the command alone, under `Monitor`.
 Measured on 2.1.345 and 2.1.358; an anchored `^Bash$` matcher does not help.
 
 ## Traps
