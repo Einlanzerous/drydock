@@ -27,16 +27,20 @@ import { CONFIG } from "./config.js";
  * Tools gated on `PreToolUse`: asked about on every call, before the CLI
  * decides whether it would prompt (DRY-49).
  *
- * Everything else that prompts is OTHER_TOOLS' business. A tool in neither gets
- * Claude Code's own TUI prompt instead of a Drydock gate, which for an
- * autonomous run means a question drawn inside a PTY that has no window, no rail
- * card, no timeout and no handoff.
+ * Everything else that prompts is the `PermissionRequest` hook's business. A
+ * tool neither hook matches gets Claude Code's own TUI prompt instead of a
+ * Drydock gate, which for an autonomous run means a question drawn inside a PTY
+ * that has no window, no rail card, no timeout and no handoff.
+ *
+ * `Monitor` is listed to be reported under its own name. Unlisted, the CLI runs
+ * the `Bash` matcher for it and calls it `Bash`, without its timeout or
+ * `persistent`, and then asks about it again as `Monitor` (DRY-123).
  *
  * Read/Glob/Grep/Task are deliberately absent: they rarely prompt, so gating
  * them here would invent an approval the CLI never wanted, on the
  * highest-frequency tools an agent uses.
  */
-const GATED_TOOLS = "Bash|Edit|MultiEdit|Write|NotebookEdit|WebFetch";
+const GATED_TOOLS = "Bash|Edit|MultiEdit|Write|NotebookEdit|WebFetch|Monitor";
 
 /**
  * Tools worth a caption on the rail that the gate above never sees. The gated
@@ -51,17 +55,19 @@ const REPORTED_TOOLS = "Read|Glob|Grep|Task|Agent|WebSearch";
 const MCP_TOOLS = "^mcp__";
 
 /**
- * Every tool GATED_TOOLS leaves out (DRY-113, DRY-119): MCP tools, `WebSearch`,
- * a `Read` outside the working directory, and whatever the CLI adds next.
+ * Every tool (DRY-113, DRY-119): MCP tools, `WebSearch`, a `Read` outside the
+ * working directory, whatever the CLI adds next, and the gated ones too, which
+ * the CLI asks about again when an `ask` rule matches (DRY-123).
  *
  * Whether one prompts depends on the user's and project's allow rules, which no
- * list here can know, and PreToolUse fires either way. So they are gated on
- * `PermissionRequest` instead, which the CLI runs only when it is about to ask.
+ * list here can know, and PreToolUse fires either way. So the ungated ones are
+ * asked about on `PermissionRequest`, which the CLI runs only when it is about
+ * to ask.
  *
  * AskUserQuestion is out because a gate can't answer it: the CLI ignores an
  * allow that doesn't say which option was picked (DRY-122).
  */
-const OTHER_TOOLS = `^(?!(?:${GATED_TOOLS}|AskUserQuestion)$)`;
+const PROMPTING_TOOLS = "^(?!AskUserQuestion$)";
 
 /**
  * curl exit codes that mean "the daemon went away", and nothing else.
@@ -199,22 +205,22 @@ const report = {
   ],
 };
 
-// ── Every other tool (DRY-113, DRY-119) ──
+// ── Every tool that prompts (DRY-113, DRY-119) ──
 // Unlike PreToolUse, PermissionRequest runs BESIDE the CLI's own dialog rather
 // than before it, and whichever answers first wins. A "No" typed into the
 // terminal kills the hook; a "Yes" does not, so PostToolUse is how the daemon
-// hears about that one.
+// hears about that one. It is also when an unused approval is dropped (DRY-123).
 
 // `report`'s command, at another route.
-const otherDone = {
-  matcher: OTHER_TOOLS,
+const promptDone = {
+  matcher: PROMPTING_TOOLS,
   hooks: report.hooks.map((h) => ({ ...h, command: h.command.replace("/hook/activity", "/hook/posttooluse") })),
 };
 
-const otherHooks = (gateSeconds: number) => ({
-  PermissionRequest: [gateHook(OTHER_TOOLS, "permissionrequest", gateSeconds)],
-  PostToolUse: [otherDone],
-  PostToolUseFailure: [otherDone],
+const promptHooks = (gateSeconds: number) => ({
+  PermissionRequest: [gateHook(PROMPTING_TOOLS, "permissionrequest", gateSeconds)],
+  PostToolUse: [promptDone],
+  PostToolUseFailure: [promptDone],
 });
 
 // An entry of its own rather than more names on `report`'s matcher: a `.` or
@@ -321,7 +327,7 @@ export const CLAUDE_SETTINGS_PATH_AUTONOMOUS = path.join(
 
 writeSettings(
   CLAUDE_SETTINGS_PATH,
-  JSON.stringify({ hooks: { PreToolUse: [gate(SUPERVISED_WAIT_S)], ...otherHooks(SUPERVISED_WAIT_S), ...common } }, null, 2),
+  JSON.stringify({ hooks: { PreToolUse: [gate(SUPERVISED_WAIT_S)], ...promptHooks(SUPERVISED_WAIT_S), ...common } }, null, 2),
 );
 writeSettings(
   CLAUDE_SETTINGS_PATH_AUTONOMOUS,
@@ -329,7 +335,7 @@ writeSettings(
     {
       hooks: {
         PreToolUse: [gate(UNATTENDED_WAIT_S), report, mcpReport],
-        ...otherHooks(UNATTENDED_WAIT_S),
+        ...promptHooks(UNATTENDED_WAIT_S),
         ...common,
       },
     },

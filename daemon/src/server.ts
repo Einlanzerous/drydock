@@ -1706,8 +1706,12 @@ const server = http.createServer(async (req, res) => {
       // have nothing to say for its entire life.
       session.noteActivity(tool, body.tool_input ?? {});
       noteFromHook(session, body);
+      // A new call: whatever was answered for an identical one is spent (DRY-123).
+      const call = { tool, input: body.tool_input ?? {}, agent: body.agent_id };
+      session.preAnswers.forget(call);
       if (HANDS_OFF_MODES.has(mode)) {
-        session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode");
+        const row = session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode");
+        session.preAnswers.set(call, "mode", row);
         return send(res, 200, {
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
@@ -1717,7 +1721,8 @@ const server = http.createServer(async (req, res) => {
         });
       }
       if (mode === "acceptEdits" && EDIT_TOOLS.has(tool)) {
-        session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode");
+        const row = session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode");
+        session.preAnswers.set(call, "mode", row);
         return send(res, 200, {
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
@@ -1731,9 +1736,16 @@ const server = http.createServer(async (req, res) => {
       // the PermissionRequest hook has waited a day since it was added.
       const ranOut = session.isAutonomous && !req.headers["x-drydock-outlasts-gate"];
       const outcome = await askUntilClosed(session, res, tool, body.tool_input ?? {}, body.tool_use_id, ranOut);
+      const callId = typeof body.tool_use_id === "string" ? body.tool_use_id : undefined;
       if (outcome.decision === "timeout") {
+        // The CLI's prompt is next, and raising this gate again from there would
+        // only repeat the one nobody answered (DRY-123).
+        if (!session.isAutonomous) session.preAnswers.set(call, "handed-back", callId);
         return send(res, 200, {}); // defer to the CLI's own prompt
       }
+      if (outcome.decision === "allow") session.preAnswers.set(call, "approved", callId);
+      // A denial also takes back an identical call's approval.
+      else session.preAnswers.forget(call);
       return send(res, 200, {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
@@ -1750,8 +1762,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     // --- PermissionRequest and PostToolUse hook endpoints (DRY-113, DRY-119) ---
-    // Every tool the PreToolUse gate leaves out (hooks.ts). The CLI runs PermissionRequest when it is about
-    // to ask, so a call the user's rules already allow never raises a gate.
+    // Every tool but a question (hooks.ts). The CLI runs PermissionRequest when it
+    // is about to ask, so a call the user's rules already allow never raises a gate.
     if (
       (pathname === "/hook/permissionrequest" || pathname === "/hook/posttooluse") &&
       req.method === "POST"
@@ -1771,7 +1783,7 @@ const server = http.createServer(async (req, res) => {
       // The call ran (or failed), so whatever gate it had was answered in the
       // terminal, where the daemon hears nothing else.
       if (pathname === "/hook/posttooluse") {
-        session.callFinished(tool, input, body.tool_use_id);
+        session.callFinished(tool, input, body.tool_use_id, body.agent_id);
         return send(res, 200, {});
       }
       session.noteActivity(tool, input);
@@ -1780,7 +1792,17 @@ const server = http.createServer(async (req, res) => {
       // the tool runs whatever we say; here, under `dontAsk`, the CLI is about to
       // refuse, and an allow would grant what the user's mode withholds.
       if (body.permission_mode === "dontAsk") return send(res, 200, {});
-      const outcome = await askUntilClosed(session, res, tool, input, undefined);
+      // The CLI asks about a call `PreToolUse` has already answered when an `ask`
+      // rule matches it (DRY-123). A person's approval covers this prompt too,
+      // once. A permission mode's doesn't: the rule says to ask somebody.
+      const earlier = session.preAnswers.take({ tool, input, agent: body.agent_id });
+      if (earlier?.answer === "handed-back") return send(res, 200, {});
+      if (earlier?.answer === "approved") {
+        return send(res, 200, {
+          hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } },
+        });
+      }
+      const outcome = await askUntilClosed(session, res, tool, input, earlier?.callId);
       if (outcome.decision === "timeout") {
         return send(res, 200, {}); // the CLI's own dialog is still up
       }
@@ -1831,6 +1853,8 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req).catch(() => ({}));
       const session = await manager.whenRegistered(sessionId);
       if (session && hookAuthorized(session, req)) {
+        // The turn is over, so no call of it is left to be asked about.
+        session.preAnswers.clear();
         session.markIdle();
         noteFromHook(session, body);
       }

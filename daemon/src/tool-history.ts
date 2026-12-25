@@ -125,7 +125,8 @@ export function toolTarget(tool: string, input: unknown): string | undefined {
       const base = file?.replace(/\/+$/, "").split("/").pop();
       return base ? safeText(base) : undefined;
     }
-    case "Bash": {
+    case "Bash":
+    case "Monitor": {
       const command = arg("command");
       return command ? commandTarget(command) : undefined;
     }

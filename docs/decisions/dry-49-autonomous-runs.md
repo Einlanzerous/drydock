@@ -27,6 +27,9 @@ panel's picker):
 | `acceptEdits` | Drydock gate | passes silently |
 | `auto` / `bypassPermissions` / `dontAsk` | passes | passes |
 
+A call matching one of the user's own `ask` rules is the exception: it raises a
+gate in every mode but `dontAsk` (`dry-123-one-approval.md`).
+
 `acceptEdits` needs the daemon's own check (`EDIT_TOOLS` in server.ts), not just
 the flag: `PreToolUse` fires in *every* mode, so without it Drydock would raise
 its own gate for exactly the edits the mode says to stop asking about — moving
