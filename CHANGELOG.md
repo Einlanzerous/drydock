@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.13.0](https://github.com/Einlanzerous/drydock/compare/v1.12.0...v1.13.0) (2026-12-25)
+
+
+### Features
+
+* **daemon:** report each session on a ticket to Switchyard (DRY-107) ([#113](https://github.com/Einlanzerous/drydock/issues/113)) ([6c4dc35](https://github.com/Einlanzerous/drydock/commit/6c4dc350bb7216afc22f4d1c77db4dfb71bfee1b))
+
+
+### Bug Fixes
+
+* **daemon:** answer a hook that arrives while its session is spawning (DRY-124) ([#116](https://github.com/Einlanzerous/drydock/issues/116)) ([711a02f](https://github.com/Einlanzerous/drydock/commit/711a02f6c79706985a4e65945ed00dca4571c890))
+* **daemon:** one approval for a call the CLI asks about twice (DRY-123) ([#117](https://github.com/Einlanzerous/drydock/issues/117)) ([f70f29e](https://github.com/Einlanzerous/drydock/commit/f70f29ebc6c1a8f3c2e9bff5a863ece567842208))
+* **daemon:** write down a session that ends while the daemon boots (DRY-125) ([#115](https://github.com/Einlanzerous/drydock/issues/115)) ([3ff0daa](https://github.com/Einlanzerous/drydock/commit/3ff0daabb679c801f6d467b94b3918829b77ba6d))
+
 ## [1.12.0](https://github.com/Einlanzerous/drydock/compare/v1.11.0...v1.12.0) (2026-12-24)
 
 
