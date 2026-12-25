@@ -1,7 +1,7 @@
 # Gating every other tool that prompts (DRY-119)
 
 DRY-113 gated MCP tools on `PermissionRequest`. The same hook now takes every
-tool the PreToolUse gate leaves out, because the CLI runs it for all of them when
+tool the PreToolUse gate leaves out (and since DRY-123 the gated ones too), because the CLI runs it for all of them when
 it is about to ask. Read `dry-113-mcp-gates.md` first: how the hook behaves beside
 the CLI's own dialog is there, and all of it applies.
 
@@ -27,14 +27,14 @@ Measured on Claude Code 2.1.358 in `manual` mode:
 4. **A finished plan reports an empty input.** `callFinished` matches gates by
    input, so for `ExitPlanMode` it goes by the name alone. Otherwise a plan
    approved in the terminal keeps its gate, and an unattended run is failed for it.
-5. **One `Monitor` call raises two gates.** The CLI runs the PreToolUse hook for it
-   as `Bash`, ignores the allow, and then asks as `Monitor`. Only the second
-   approval counts (DRY-123).
+5. **`Monitor` passes a `Bash` matcher**, under the name `Bash`. It is listed
+   beside it, and a gated tool's approval now answers the prompt that follows
+   (`dry-123-one-approval.md`).
 
 ## Cost
 
-`PostToolUse` now runs a `curl` after every read and search, in supervised
-sessions too: about 8 ms a call. It is how a gate answered "Yes" in the terminal
+`PostToolUse` now runs a `curl` after every read and search, and since DRY-123
+after every gated call, in supervised sessions too: about 8 ms a call. It is how a gate answered "Yes" in the terminal
 gets closed. The hook *before* each read is still for unattended runs only.
 
 ## Verify

@@ -2946,24 +2946,28 @@ The route mutation has to keep answering for an unknown id
 (`manager.get(id) ?? sessionFor(…)`): a bare `manager.get` hangs the request and
 stops the run early, which looks caught and measures nothing.
 
-## mcp-gate.mts (DRY-113, DRY-119)
+## mcp-gate.mts (DRY-113, DRY-119, DRY-123)
 
 A call that would prompt raises a Drydock gate, for an MCP tool and for any
-built-in one the first gate leaves out; one the user already allowed does not. Starts its own daemons on :4520 (`PORT` overrides).
+built-in one the first gate leaves out; one the user already allowed does not. A
+gated call the CLI asks about again takes one approval. Starts its own daemons on :4520 (`PORT` overrides).
 
 ```sh
 (cd daemon && node --import tsx ../scripts/verify/mcp-gate.mts)
 ```
 
-Sections 1-5 run the hook commands out of the daemon's settings file, with no
-CLI. Sections 6-15 drive a real `claude` (haiku, a few short turns) against
-`stub-mcp.mts`; `STUB_ONLY=1` skips them. `REAL_CWD` must be a directory the CLI
+Sections 1-5 and 16 run the hook commands out of the daemon's settings file, with
+no CLI. Sections 6-15 and 17-19 drive a real `claude` (haiku, a few short turns) against
+`stub-mcp.mts`; `STUB_ONLY=1` skips them. Sections 17-19 add an `ask` rule to the
+settings files of the run's own daemon. `REAL_CWD` must be a directory the CLI
 already trusts, and it defaults to this checkout.
 
-**64 passed** is the full run (about three minutes), **38** with `STUB_ONLY=1`.
+**105 passed** is the full run (about four minutes), **69** with `STUB_ONLY=1`.
+On 2.1.345 and 2.1.358.
 
 ### Making sure this one still discriminates
 
+The counts down to the DRY-123 ones were measured when the full run was 64 checks.
 `DAEMON_ROOT` against the unpatched daemon:
 
 ```sh
@@ -2992,11 +2996,31 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`, with
 | `callFinished` ignores the input | 2 |
 | only MCP tools are gated on `PermissionRequest` | 9 |
 | only MCP calls report that they finished | 3 |
-| every tool is, `Bash` and questions included | 5 |
 | the matcher's inner `$` is missing | 2 |
 | `AskUserQuestion` is gated | 2 |
 | an approved plan is a plain allow | 1 |
 | a finished plan is matched by its input | 1 |
+
+For DRY-123, against `711a02f`: **75 passed, 30 failed**. One mutation at a time,
+`STUB_ONLY=1`:
+
+| mutation | fails |
+|---|---|
+| an approval is not used up | 3 |
+| the input is left out of the match | 3 |
+| the tool is left out of the match | 2 |
+| the subagent is left out of the match | 4 |
+| a new call keeps the old answer | 1 |
+| a finished call keeps its approval | 2 |
+| any identical call finishing drops it | 1 |
+| the turn ending keeps them | 1 |
+| a denial leaves an approval behind | 1 |
+| a mode's allow counts as a person's | 4 |
+| a timed-out gate is raised again | 2 |
+| the gate does not take over the row | 4 |
+| `Monitor` is not in the first matcher | 3 |
+| gated tools are not on `PermissionRequest` | 29 |
+| gated tools do not report finishing | 4 |
 
 ## hook-settings.mts (DRY-114)
 
