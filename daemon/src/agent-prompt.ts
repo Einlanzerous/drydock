@@ -104,9 +104,10 @@ export const DEFAULT_AGENT_PROMPT = `${LEAD} — implement it, then see it throu
 // Each still resolves to ONE line, for the reason given on `DEFAULT_AGENT_PROMPT`:
 // an operator copies it into a `.env` to reword it, and a second line would be
 // silently lost — and the second line is where the bound lives. `decision` and
-// `full` are 970 characters and `evidence` 728, because the plan clause and the
-// CI clause are real policy; the composer is still something a person can read
-// before pressing return, but that is the ceiling, not a starting point.
+// `full` are 1088 characters (970 before DRY-128's parent-plan sentence) and
+// `evidence` 728, because the plan clause and the CI clause are real policy; the
+// composer is still something a person can read before pressing return, but that
+// is the ceiling, not a starting point.
 //
 // **All of them STOP; none of them wait.** A run that idles on an approval under
 // `manual`/`acceptEdits` is failed by its own gate timeout (DRY-96), and a session
@@ -126,9 +127,22 @@ export const DEFAULT_AGENT_PROMPT = `${LEAD} — implement it, then see it throu
  * read rather than assume. Names Switchyard's plan tools because `review_mode` is
  * a Switchyard field — no other provider reaches this text (see
  * `Ticket.reviewMode`).
+ *
+ * The parent sentence (DRY-128): approving a plan with a work breakdown opens
+ * child tickets with no plan of their own, and Switchyard starts a `decision`
+ * one on the parent's approval. Without it the agent planned the child again and
+ * handed back with no code. Its two conditions are Switchyard's own
+ * (`rowParentPlanStatus`): only a ticket the breakdown opened, and only when it
+ * has no plan itself — a child of an approved parent that was filed by hand was
+ * never part of what was approved. The sentence is narrower than the server in
+ * two places, and in both the agent plans and stops: the server also covers a
+ * child whose own plan is unapproved, and it matches a breakdown row from ANY
+ * revision of the parent's plan, where `get_plan` shows the current one's.
  */
 const PLAN_FIRST =
-  "Plan first: check the ticket's plan (get_plan). If none is approved, write one " +
+  "Plan first: check the ticket's plan (get_plan). If it has none, an approved parent plan " +
+  "whose work_breakdown lists this ticket counts: build only this ticket's part. " +
+  "If none is approved, write one " +
   "(open_plan_draft, then submit_plan) that sets out every decision you need from me, " +
   "then stop and hand back — write no code until it is approved.";
 
