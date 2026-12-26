@@ -16,14 +16,21 @@ Both come from `rowParentPlanStatus` and the guard around it:
 
 - **The breakdown opened this ticket.** A ticket filed by hand under an approved
   parent was never part of what was approved. The agent can check this itself:
-  the parent's `get_plan` lists each row's `created_ticket`.
+  the parent's `get_plan` lists each row's `created_ticket`, under
+  `current_revision.work_breakdown`.
 - **The ticket has no plan of its own.** One it does have is the plan somebody is
   working on.
 
-Here the prompt is stricter than the guard in one place: Switchyard also lets a
-run start on a child whose own plan is unapproved while the parent's is approved.
-The ticket asks for the parent's plan only when the child has none, and the agent
-then stops at its own plan, which is the safe side.
+The prompt is narrower than the guard in two places. In both the agent plans and
+stops, which is the safe side.
+
+- Switchyard also lets a run start on a child whose own plan is unapproved while
+  the parent's is approved. The ticket asks for the parent's plan only when the
+  child has none.
+- `rowParentPlanStatus` matches a breakdown row from **any** revision of the
+  parent's plan, while `get_plan` shows only the current revision's rows. A child
+  opened by an earlier revision and not listed again (`existing_ticket`) by the
+  approved one can be started, and the agent does not see it listed.
 
 ## What did not change
 

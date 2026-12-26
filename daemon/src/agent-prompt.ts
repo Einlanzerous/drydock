@@ -134,7 +134,10 @@ export const DEFAULT_AGENT_PROMPT = `${LEAD} — implement it, then see it throu
  * handed back with no code. Its two conditions are Switchyard's own
  * (`rowParentPlanStatus`): only a ticket the breakdown opened, and only when it
  * has no plan itself — a child of an approved parent that was filed by hand was
- * never part of what was approved.
+ * never part of what was approved. The sentence is narrower than the server in
+ * two places, and in both the agent plans and stops: the server also covers a
+ * child whose own plan is unapproved, and it matches a breakdown row from ANY
+ * revision of the parent's plan, where `get_plan` shows the current one's.
  */
 const PLAN_FIRST =
   "Plan first: check the ticket's plan (get_plan). If it has none, an approved parent plan " +

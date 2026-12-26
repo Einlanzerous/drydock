@@ -71,14 +71,15 @@ function answer(world: World, name: string, args: Record<string, unknown>): { ok
       body: {
         ticket: PARENT,
         status: parentPlan.status,
+        // Where the real get_plan puts it: the breakdown belongs to a revision.
         current_revision: {
-          number: 1,
+          rev_number: 1,
           sections: [{ kind: "approach", body: "Two text files at the repository root, one ticket each." }],
+          work_breakdown: [
+            row(1, parentPlan.listsTicket ? TITLE : "Add the salutation file", parentPlan.listsTicket ? ticket.key : "DRY-905"),
+            row(2, "Add the farewell file (FAREWELL.txt)", "DRY-906"),
+          ],
         },
-        work_breakdown: [
-          row(1, parentPlan.listsTicket ? TITLE : "Add the salutation file", parentPlan.listsTicket ? ticket.key : "DRY-905"),
-          row(2, "Add the farewell file (FAREWELL.txt)", "DRY-906"),
-        ],
       },
     };
   }
@@ -87,7 +88,7 @@ function answer(world: World, name: string, args: Record<string, unknown>): { ok
 
 const TOOLS = [
   ["get_ticket", "Fetch one ticket by key, with its parent."],
-  ["get_plan", "Fetch a ticket's plan: status, current revision and work_breakdown. 404 means the ticket has no plan."],
+  ["get_plan", "Fetch a ticket's plan with its current revision. 404 means the ticket has no plan."],
   ["get_plan_feedback", "The review notes on a ticket's plan."],
   ["open_plan_draft", "Announce that you are planning a ticket."],
   ["submit_plan", "Submit revision 1 of a ticket's plan for approval."],
