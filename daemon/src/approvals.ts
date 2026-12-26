@@ -11,8 +11,8 @@
 import { createHash } from "node:crypto";
 
 /**
- * `approved`: a person said allow, or chose always-allow. `mode`: allowed by
- * the permission mode, so nobody was asked. `handed-back`: a supervised gate
+ * `approved`: a person said allow, or chose always-allow. `mode`: left to the
+ * permission mode, so nobody was asked. `handed-back`: a supervised gate
  * went unanswered and the CLI's own prompt has the question.
  */
 export type PreAnswer = "approved" | "mode" | "handed-back";

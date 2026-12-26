@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
-import { CONFIG, PERMISSION_MODES, type PermissionMode } from "./config.js";
+import { CONFIG, PERMISSION_MODES, type PermissionMode, isHandsOff } from "./config.js";
 import { faults, Health, IdleExit } from "./health.js";
 import { describe, log, type LogFields } from "./log.js";
 import { SessionManager } from "./manager.js";
@@ -219,11 +219,6 @@ const health = new Health({
   trackerId: tracker.id,
   idleExit,
 });
-
-// Permission modes where Claude Code runs tools without asking. In these the
-// PreToolUse hook still fires, but our approve/deny is moot — so we auto-allow
-// rather than show a gate that wouldn't actually hold the tool back.
-const HANDS_OFF_MODES = new Set(["bypassPermissions", "auto", "dontAsk"]);
 
 /**
  * Tools `acceptEdits` waves through (DRY-49).
@@ -1712,10 +1707,10 @@ const server = http.createServer(async (req, res) => {
         log.warn("hook rejected — wrong or missing session key", { id: session.id });
         return send(res, 401, { error: "bad session key" });
       }
-      // PreToolUse fires in *every* permission mode. If the agent is running
-      // hands-off (bypassPermissions / auto / dontAsk), Claude Code runs the
-      // tool regardless of what we return — so popping a gate would be a
-      // misleading no-op. Honor the mode and auto-allow without prompting.
+      // PreToolUse fires in *every* permission mode. In a hands-off one there is
+      // no gate to raise, but the answer is NOT moot: an `allow` from a settings
+      // file hook skips `auto`'s classifier, and runs what `dontAsk` would have
+      // refused (DRY-129). So there the CLI decides.
       const mode = typeof body.permission_mode === "string" ? body.permission_mode : "default";
       const tool = body.tool_name ?? "unknown";
       // Recorded BEFORE any early return. The rail's action line is fed from
@@ -1727,9 +1722,15 @@ const server = http.createServer(async (req, res) => {
       // A new call: whatever was answered for an identical one is spent (DRY-123).
       const call = { tool, input: body.tool_input ?? {}, agent: body.agent_id };
       session.preAnswers.forget(call);
-      if (HANDS_OFF_MODES.has(mode)) {
-        const row = session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode");
+      if (isHandsOff(mode)) {
+        const bypass = mode === "bypassPermissions";
+        // `ungated` under `auto` and `dontAsk`: the CLI has yet to decide, so
+        // the row may not say approved. A block arrives on PermissionDenied.
+        const row = bypass
+          ? session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode")
+          : session.noteToolCall(tool, body.tool_input, body.tool_use_id, "ungated");
         session.preAnswers.set(call, "mode", row);
+        if (!bypass) return send(res, 200, {});
         return send(res, 200, {
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
@@ -1779,11 +1780,14 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // --- PermissionRequest and PostToolUse hook endpoints (DRY-113, DRY-119) ---
+    // --- PermissionRequest and after-the-call hook endpoints (DRY-113, DRY-119, DRY-129) ---
     // Every tool but a question (hooks.ts). The CLI runs PermissionRequest when it
     // is about to ask, so a call the user's rules already allow never raises a gate.
     if (
-      (pathname === "/hook/permissionrequest" || pathname === "/hook/posttooluse") &&
+      (pathname === "/hook/permissionrequest" ||
+        pathname === "/hook/posttooluse" ||
+        pathname === "/hook/permissiondenied" ||
+        pathname === "/hook/posttoolbatch") &&
       req.method === "POST"
     ) {
       const sessionId = (req.headers["x-drydock-session"] as string | undefined) ?? "";
@@ -1796,8 +1800,21 @@ const server = http.createServer(async (req, res) => {
         log.warn("hook rejected — wrong or missing session key", { id: session.id });
         return send(res, 401, { error: "bad session key" });
       }
+      // Every call named here has its result, however it got it (DRY-129).
+      if (pathname === "/hook/posttoolbatch") {
+        for (const c of Array.isArray(body.tool_calls) ? body.tool_calls : []) {
+          session.callFinished(c?.tool_name ?? "unknown", c?.tool_input ?? {}, c?.tool_use_id, body.agent_id);
+        }
+        return send(res, 200, {});
+      }
       const tool = body.tool_name ?? "unknown";
       const input = body.tool_input ?? {};
+      // `auto` blocked the call, on its classifier's word or because its own
+      // prompt ran out (DRY-129). Never an answer to this hook.
+      if (pathname === "/hook/permissiondenied") {
+        session.callBlocked(tool, input, body.tool_use_id, body.agent_id);
+        return send(res, 200, {});
+      }
       // The call ran (or failed), so whatever gate it had was answered in the
       // terminal, where the daemon hears nothing else.
       if (pathname === "/hook/posttooluse") {
@@ -1806,9 +1823,8 @@ const server = http.createServer(async (req, res) => {
       }
       session.noteActivity(tool, input);
       noteFromHook(session, body);
-      // The opposite of PreToolUse's mode handling. There a hands-off mode means
-      // the tool runs whatever we say; here, under `dontAsk`, the CLI is about to
-      // refuse, and an allow would grant what the user's mode withholds.
+      // Under `dontAsk` the CLI is about to refuse, and an allow would grant what
+      // the user's mode withholds, as it would on PreToolUse (DRY-129).
       if (body.permission_mode === "dontAsk") return send(res, 200, {});
       // The CLI asks about a call `PreToolUse` has already answered when an `ask`
       // rule matches it (DRY-123). A person's approval covers this prompt too,

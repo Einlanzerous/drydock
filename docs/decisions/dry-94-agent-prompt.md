@@ -71,7 +71,7 @@ with an autonomous run that raises no gate still reports `status: running`,
 `failure: null` and no handoff 40 seconds later.
 
 **What WOULD break it is the posture, and `acceptEdits` is not the escape hatch
-it looks like.** `server.ts` waves a tool through for `HANDS_OFF_MODES`
+it looks like.** `server.ts` raised no gate in a hands-off mode
 (`bypassPermissions` / `auto` / `dontAsk`), and under `acceptEdits` only for
 `EDIT_TOOLS` (`Edit`, `MultiEdit`, `Write`, `NotebookEdit`). **`Bash` is in
 neither set** — `config.ts` says so in as many words: *"acceptEdits — file edits
@@ -90,6 +90,11 @@ under `auto` / `bypassPermissions` / `dontAsk`, or with `Bash` on "Always allow"
 for the run. Under `manual` or `acceptEdits` it is not, and the fix is the
 posture, not a bigger number.** (Found in review; the first version of this
 section claimed `acceptEdits` covered it, which was simply false.)
+
+Corrected by DRY-129 (`dry-129-hands-off-modes.md`): "safe under all three" is no
+longer true. `bypassPermissions` runs everything, `auto` can block a call or now
+and then ask, and `dontAsk` refuses `git` and `gh` unless an allow rule covers
+them.
 
 ## The agent can actually do what it is told
 

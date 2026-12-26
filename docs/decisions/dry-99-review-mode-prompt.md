@@ -124,6 +124,10 @@ describe grows with it: the wait is safe under `auto` / `bypassPermissions` /
 every `gh pr checks` raises a gate that an unattended run will not answer. The fix
 is still the posture, not a bigger number.
 
+Corrected by DRY-129 (`dry-129-hands-off-modes.md`): `auto` can block a call or
+now and then ask, and `dontAsk` refuses `gh pr checks` unless an allow rule covers
+it.
+
 The cost is length: `evidence` is 728 characters (was 485) and `decision`/`full`
 970 (1088 since DRY-128), in a composer a person reads before pressing return. That is the ceiling;
 `agent-prompt.ts` says to cut something before adding more.

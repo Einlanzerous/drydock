@@ -1727,6 +1727,17 @@ export class PtySession {
     }
   }
 
+  /**
+   * `auto` blocked a call (DRY-129). Its row says so, and any gate still open
+   * for it closes: the CLI has moved on, and left open it would time out and
+   * fail an unattended run for a call that was already refused.
+   */
+  callBlocked(tool: string, input: unknown, toolUseId: unknown, agent?: unknown): void {
+    this.callFinished(tool, input, toolUseId, agent);
+    // After the gate, or closing it would mark the row unanswered again.
+    this.noteToolCall(tool, input, toolUseId, "denied", "mode");
+  }
+
   /** How long a gate waits. Its hook has to wait longer (`SUPERVISED_WAIT_S`, hooks.ts). */
   private permissionTimeoutMs(): number {
     return this.autonomous
