@@ -264,7 +264,8 @@ export type RunOrigin = "you" | "agent";
  * gate of its own and only the CLI's own prompt can.
  *
  * On the wire because the rail must not imply a run will ask you something
- * when its mode means it never will.
+ * when its mode means it won't: `dontAsk` never does, `bypassPermissions` and
+ * `auto` only now and then.
  */
 export type PermissionMode =
   | "manual"

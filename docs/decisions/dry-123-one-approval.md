@@ -14,7 +14,8 @@ from what `PreToolUse` was told (`approvals.ts`):
 | a supervised timeout | nothing: the CLI's dialog has it |
 | deny, or an unattended timeout | a gate, if it asks at all |
 
-Under `dontAsk` the hook still answers nothing.
+Under `dontAsk` the hook still answers nothing. Since DRY-129 `PreToolUse` answers
+nothing under `auto` either; the row for the mode holds (`dry-129-hands-off-modes.md`).
 
 ## `Monitor`
 

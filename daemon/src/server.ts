@@ -1805,9 +1805,8 @@ const server = http.createServer(async (req, res) => {
       }
       session.noteActivity(tool, input);
       noteFromHook(session, body);
-      // The opposite of PreToolUse's mode handling. There a hands-off mode means
-      // the tool runs whatever we say; here, under `dontAsk`, the CLI is about to
-      // refuse, and an allow would grant what the user's mode withholds.
+      // Under `dontAsk` the CLI is about to refuse, and an allow would grant what
+      // the user's mode withholds, as it would on PreToolUse (DRY-129).
       if (body.permission_mode === "dontAsk") return send(res, 200, {});
       // The CLI asks about a call `PreToolUse` has already answered when an `ask`
       // rule matches it (DRY-123). A person's approval covers this prompt too,

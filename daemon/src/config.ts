@@ -612,9 +612,12 @@ export const CONFIG = {
      *               The middle: an isolated worktree makes edits cheap to
      *               review after the fact, while the tools that reach OUT of it
      *               still stop and ask.
-     *   auto        nothing gates at all (likewise bypassPermissions/dontAsk).
-     *               The rail becomes a progress display: it can still tell you
-     *               a run failed, but it will never ask you anything.
+     *   bypassPermissions  runs everything. Apart from `ask` rules and the few
+     *               calls the CLI always prompts for, the rail never asks.
+     *   auto        the CLI's classifier judges each call. It can now and then
+     *               ask, which raises a gate (DRY-129).
+     *   dontAsk     never asks, and refuses whatever no allow rule covers, so
+     *               the built-in PR-watching prompts need rules for git and gh.
      *
      * Ships as `manual` because that's the posture the rail was built for, and
      * a looser default should be a decision somebody made rather than one they

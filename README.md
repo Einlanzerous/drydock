@@ -334,8 +334,11 @@ no per-repo setup.
   **How much it may do without asking is host policy**
   (`DRYDOCK_AUTONOMOUS_PERMISSION_MODE`), overridable per run from the launch
   panel: `manual` gates every tool through the rail, `acceptEdits` lets file
-  edits pass but still stops for Bash and WebFetch, and `auto` never asks at
-  all. A call matching one of your own `ask` rules is gated in every mode but
+  edits pass but still stops for Bash and WebFetch, `bypassPermissions` runs
+  everything, `auto` leaves each call to Claude Code's classifier and can now and
+  then ask, and `dontAsk` never asks but refuses whatever no allow rule covers
+  (the built-in PR-watching prompts need allow rules for `git` and `gh` there).
+  A call matching one of your own `ask` rules is gated in every mode but
   `dontAsk`. It ships as `manual` — the posture the rail was built for — so loosening
   it stays a decision somebody made rather than one they inherited. An unanswered gate
   waits an hour (not the supervised 300s) and is then explicitly **denied with a

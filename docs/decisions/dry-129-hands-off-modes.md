@@ -37,8 +37,11 @@ allow for a critical path under `auto`; on 2.1.358 it honoured Drydock's.
 1. **Do not answer `allow` to "tidy up" the empty body.** It is the whole fix.
 2. **A row is `approved` only when this daemon said so.** Under `auto` the CLI
    has not decided when the row is written, and may never say.
-3. **`PostToolBatch` closes by `tool_use_id`** (`callFinished`), so it can't
-   close another call's gate, a subagent's included.
+3. **For a listed call, `PostToolBatch` closes by `tool_use_id`**
+   (`callFinished`), so it can't close another call's gate. A call with no row (a
+   supervised session's allowed MCP call or `Read`) is matched on tool and input,
+   and can close an identical call's gate, a subagent's included: the limit
+   `dry-113-mcp-gates.md` records for `PostToolUse`. The CLI's dialog stays up.
 
 ## What it does not cover
 

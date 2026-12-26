@@ -25,7 +25,11 @@ panel's picker):
 |---|---|---|
 | `manual` (default) | Drydock gate | Drydock gate |
 | `acceptEdits` | Drydock gate | passes silently |
-| `auto` / `bypassPermissions` / `dontAsk` | passes | passes |
+| `bypassPermissions` | passes | passes |
+| `auto` | the CLI's classifier decides, and can now and then ask | the same |
+| `dontAsk` | refused unless an allow rule covers it | the same |
+
+The last two rows were one with the first until DRY-129 (`dry-129-hands-off-modes.md`).
 
 A call matching one of the user's own `ask` rules is the exception: it raises a
 gate in every mode but `dontAsk` (`dry-123-one-approval.md`).

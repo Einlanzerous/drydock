@@ -1,8 +1,8 @@
 // DRY-112: every `claude` is started in a NAMED permission mode.
 //
 // `manual` used to be "pass no flag", which takes whatever the host defaults to.
-// Where that default is `auto`, the hook reports `auto`, the daemon allows the
-// call on the strength of it, and a run labelled manual never asks.
+// Where that default is `auto`, the hook reports `auto`, the daemon raises no
+// gate on the strength of it, and a run labelled manual never asks.
 //
 // The stand-in `claude` below is such a host: it takes its mode from
 // `--permission-mode` (last one wins) and is in `auto` without it. It runs the
