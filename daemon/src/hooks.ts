@@ -217,7 +217,22 @@ const promptDone = {
   hooks: report.hooks.map((h) => ({ ...h, command: h.command.replace("/hook/activity", "/hook/posttooluse") })),
 };
 
+// What `auto` blocked (DRY-129), so its row isn't left looking like one that ran.
+const promptDenied = {
+  matcher: PROMPTING_TOOLS,
+  hooks: report.hooks.map((h) => ({ ...h, command: h.command.replace("/hook/activity", "/hook/permissiondenied") })),
+};
+
+// Every call of a batch has its result (DRY-129). A critical-path `rm` that the
+// CLI's own two-minute countdown denies runs no hook for that call and leaves
+// ours waiting, so this is what closes the gate. No matcher: the event has none.
+const batchDone = {
+  hooks: report.hooks.map((h) => ({ ...h, command: h.command.replace("/hook/activity", "/hook/posttoolbatch") })),
+};
+
 const promptHooks = (gateSeconds: number) => ({
+  PermissionDenied: [promptDenied],
+  PostToolBatch: [batchDone],
   PermissionRequest: [gateHook(PROMPTING_TOOLS, "permissionrequest", gateSeconds)],
   PostToolUse: [promptDone],
   PostToolUseFailure: [promptDone],

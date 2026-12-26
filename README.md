@@ -325,9 +325,9 @@ no per-repo setup.
 - **In-place approval loop.** A `PreToolUse` gate lights the pane (border turns
   red) and Approve/Deny in the UI pre-empts the CLI's own prompt. Ticket spawns
   default to the **Auto** toggle (DRY-22), starting the agent in hands-off
-  permission mode; the daemon honors hands-off modes (`bypassPermissions` /
-  `auto` / `dontAsk`) by auto-allowing instead of popping a gate that Claude
-  Code would ignore anyway (DRY-5).
+  permission mode, where the daemon raises no gate of its own (DRY-5). Under
+  `bypassPermissions` it answers allow; under `auto` and `dontAsk` it answers
+  nothing, so that Claude Code's classifier or refusal decides (DRY-129).
 - **Autonomous runs (DRY-49).** "Run autonomously" on the ticket panel starts a
   run with no window at all: it gets a card on the rail, the daemon types and
   submits the prompt itself, and it always works in a worktree. It is

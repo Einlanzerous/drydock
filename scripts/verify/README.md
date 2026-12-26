@@ -2893,6 +2893,28 @@ the one run that proves the harness discriminates (review).
 wrong makes the harness assert against a different daemon than the browser is
 driving, which looks exactly like a product failure and isn't one.
 
+## Under `auto` and `dontAsk` the CLI decides (DRY-129)
+
+`hands-off.mts`: those two modes get no decision from the hook, their rows do
+not read `approved`, a call `auto` blocks reads `denied`, and a gate the CLI has
+given up on closes without failing the run. It starts its own daemon on :4410.
+Run it when touching the `/hook/*` routes or the hook lists in
+`daemon/src/hooks.ts`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/hands-off.mts)              # 46 passed, 0 failed
+(cd daemon && STUB_ONLY=1 node --import tsx ../scripts/verify/hands-off.mts)  # no real CLI, nothing billed
+```
+
+The second tier makes four short `claude -p` calls. It provokes the classifier
+with an `autoMode.hard_deny` rule of its own against creating `canary*` files,
+so nothing it attempts can do harm. Against 2799059 (`DAEMON_ROOT`): **21
+passed, 25 failed**.
+
+Only the interactive CLI shows the prompt after repeated blocks and the
+two-minute countdown, so those were checked by hand (2.1.345 and 2.1.358); see
+`docs/decisions/dry-129-hands-off-modes.md`.
+
 ## A session's tool calls and model (DRY-110)
 
 `GET /api/sessions/:id/tools`, the `tool-call` event and `SessionInfo.model`.

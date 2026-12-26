@@ -189,7 +189,8 @@ export type EventMessage =
 /**
  * How Drydock answered one tool call (DRY-110).
  *
- * `ungated` — reported, never put to anyone (a Read).
+ * `ungated` — reported, never put to anyone (a Read), or left to the CLI under
+ *   `auto` or `dontAsk`, which may still refuse it (DRY-129).
  * `waiting` — a gate is open.
  * `approved` / `denied` — Drydock said so; `decidedBy` says who or what.
  * `unanswered` — nobody answered here: a supervised gate timed out to the CLI's
@@ -197,7 +198,7 @@ export type EventMessage =
  */
 export type ToolCallState = "ungated" | "waiting" | "approved" | "denied" | "unanswered";
 
-/** `mode` is the permission mode; `timeout` only ever denies. */
+/** `mode` is the permission mode, `auto`'s block included; `timeout` only ever denies. */
 export type ToolCallDecider = "user" | "mode" | "always-allow" | "timeout";
 
 export interface ToolCall {
@@ -259,7 +260,8 @@ export type RunOrigin = "you" | "agent";
 /**
  * How much a session may do without asking (DRY-49). `manual` gates every
  * gated tool through Drydock; `acceptEdits` lets file edits pass but still
- * stops for Bash and WebFetch; the rest are hands-off and never gate at all.
+ * stops for Bash and WebFetch; the rest are hands-off, where Drydock raises no
+ * gate of its own and only the CLI's own prompt can.
  *
  * On the wire because the rail must not imply a run will ask you something
  * when its mode means it never will.

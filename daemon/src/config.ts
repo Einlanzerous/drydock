@@ -78,6 +78,19 @@ export function cliPermissionMode(mode: PermissionMode): string {
 }
 
 /**
+ * Modes where nobody is asked about an ordinary call, so Drydock raises no gate
+ * of its own on `PreToolUse`: the CLI runs it (`bypassPermissions`), has a
+ * classifier judge it (`auto`) or refuses it (`dontAsk`). The one place this is
+ * decided (DRY-129). Takes a mode as the hooks report it.
+ *
+ * Not the same as "the hook may answer allow": only `bypassPermissions` has
+ * nothing left for that answer to skip.
+ */
+const HANDS_OFF_MODES = new Set(["bypassPermissions", "auto", "dontAsk"]);
+
+export const isHandsOff = (mode: string): boolean => HANDS_OFF_MODES.has(mode);
+
+/**
  * Numeric knob where ZERO is a meaningful value rather than a typo.
  *
  * `num()` above rejects it, which is right for a cap or a budget — a scrollback
