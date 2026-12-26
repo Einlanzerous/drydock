@@ -126,13 +126,16 @@ export class Readers {
     if (openToAnyone(req.method, url.pathname)) return false;
     const caller = this.resolve(req, url);
     if (caller === "none") return false;
-    if (caller === "bad") {
+    // Each kind is asked for by name (DRY-138): a kind added later must not
+    // reach another kind's routes by being left over.
+    if (caller !== "bad" && caller.audience === "answer") {
+      this.answers.route(caller, req, res, url.pathname);
+    } else if (caller !== "bad" && caller.audience === "read") {
+      this.route(caller, req, res, url.pathname);
+    } else {
       this.refusals.note(null, req.method, url.pathname, 401);
       this.send(res, 401, { error: BAD_TOKEN });
-      return true;
     }
-    if (caller.audience === "answer") this.answers.route(caller, req, res, url.pathname);
-    else this.route(caller, req, res, url.pathname);
     return true;
   }
 

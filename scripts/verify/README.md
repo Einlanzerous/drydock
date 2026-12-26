@@ -3168,6 +3168,32 @@ Broken copies as above. Failures, the same in all five runs except where noted:
 | no default reason is given | 3 |
 | a half-sent body is acted on | 12 |
 
+## A `ddstart_` credential is refused (DRY-138)
+
+`start-prefix.mts` asks every route in `server.ts`, and an upgrade on each, with a
+made-up `ddstart_` credential in the header and in the URL: with no token file,
+then with a matching, unexpired `start` record on it. Same rig, database and
+variables as `read-token.mts`; it takes `PORT` and `PORT+1`. About 40 seconds.
+
+```sh
+(cd daemon && PORT=4422 node --import tsx ../scripts/verify/start-prefix.mts)
+```
+
+The full run, as one process, is **5 + 39 × 5 + 1 = 201 passed**. Run side by side with
+`ONLY=`, as for `read-token.mts`, each mode repeats the log check: 5 + 40 × 5 = 205.
+
+### Making sure this one still discriminates
+
+Broken copies as above. Failures:
+
+| broken copy | off | single | off-pg | single-pg | multi-pg |
+|---|---|---|---|---|---|
+| `daemon/` from before DRY-138 (2799059) | 32* | 31 | 32* | 31 | 30 |
+| `start` added to `PREFIXES`, the old `reader.ts` | 3 | 3 | 3 | 3 | 3 |
+| `start` added to `PREFIXES` only | 1 | 1 | 1 | 1 | 1 |
+
+`*` the credential was taken for the owner's and killed the session.
+
 ## Which database errors start the cooldown (DRY-116)
 
 `store-errors.mts` holds both halves. A statement the database rejected (a taken
