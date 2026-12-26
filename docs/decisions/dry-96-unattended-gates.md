@@ -58,3 +58,6 @@ option's value are read as the flag.
    warn; the daemon still refuses.
 2. **A browser tab still running the old shell has these launches refused** and
    loses the typed prompt. Reload after the upgrade.
+3. **A held Enter is a stream of clicks with `detail` 0**, so the double-click
+   guard doesn't see it. The button drops repeated Enter keydowns. Space clicks
+   once, on release.

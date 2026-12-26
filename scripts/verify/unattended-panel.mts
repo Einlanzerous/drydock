@@ -369,6 +369,51 @@ async function scenarios(browser: Browser, name: string): Promise<void> {
   check("the panel and prompt stay", (await open(d)) && (await prompt(d).inputValue()) === "kept through a 500");
   check("and it can be tried again", (await open(d)) && !(await run(d).isDisabled()));
   await d.close();
+
+  console.log("7. a held key is one press");
+  await reset();
+  await host("manual", 7 * MINUTE);
+  d = await desk(browser);
+  await ticket(d, "SWY-12");
+  // What the page saw of each keydown: a rig that stopped marking repeats would
+  // otherwise pass this by never holding anything.
+  await d.page.evaluate(() => {
+    const seen: boolean[] = [];
+    (window as unknown as { repeats: boolean[] }).repeats = seen;
+    addEventListener("keydown", (e) => seen.push(e.repeat), true);
+  });
+  const hold = async (key: string): Promise<boolean[]> => {
+    await run(d).focus();
+    for (let i = 0; i < 5; i++) {
+      await d.page.keyboard.down(key);
+      await sleep(50);
+    }
+    await d.page.keyboard.up(key);
+    await sleep(500);
+    return d.page.evaluate(() => (window as unknown as { repeats: boolean[] }).repeats.splice(0));
+  };
+  for (const [key, spelled] of [["Enter", "Enter"], [" ", "Space"]]) {
+    const repeats = await hold(key);
+    check(`${spelled}: the page saw it repeat`, repeats.join() === "false,true,true,true,true", repeats.join());
+    check(`${spelled}, held: nothing sent`, d.sent.length === 0, `${d.sent.length} sent`);
+    check(`${spelled}, held: the second press is still on offer`, (await open(d)) && (await label(d)) === "Press again to run");
+    if (!(await open(d))) break;
+    // Another ticket and back withdraws the offer for the next key.
+    await ticket(d, "SWY-7");
+    await ticket(d, "SWY-12");
+  }
+  await reset();
+  d.sent.length = 0;
+  if (await open(d)) await ticket(d, "SWY-7");
+  await ticket(d, "SWY-12");
+  await run(d).press("Enter");
+  await sleep(500);
+  check("one Enter press sends nothing", d.sent.length === 0, `${d.sent.length} sent`);
+  await run(d).press("Enter");
+  await d.page.waitForSelector(panel, { state: "detached", timeout: 10_000 }).catch(() => {});
+  const keyed = (await sessions()).filter((s) => s.autonomous);
+  check("a second, separate one launches", d.sent.length === 1 && keyed.length === 1 && !(await open(d)), `${d.sent.length} sent, ${keyed.length} run`);
+  await d.close();
 }
 
 let vite: ChildProcess | undefined;

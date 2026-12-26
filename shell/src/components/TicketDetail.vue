@@ -444,6 +444,12 @@ async function sendAutonomous(event: MouseEvent): Promise<void> {
   }
 }
 
+// DRY-96: a held Enter repeats the click, with no `detail` to tell it from a
+// press of its own. Space clicks once, on release, so it is left alone.
+function ignoreHeldEnter(event: KeyboardEvent): void {
+  if (event.repeat && event.key === "Enter") event.preventDefault();
+}
+
 // Prune the existing worktree (DRY-15): removes it + starts the branch fresh on
 // the next spawn. The agent's branch is kept; only the checkout is dropped —
 // which is COMMITTED work only. Uncommitted and untracked files are not on the
@@ -865,6 +871,7 @@ function jumpToThread(): void {
             :title="`Run unattended: no window, a card on the rail. Always isolated in a worktree. Will ${modeSummary}.`"
             :disabled="busy || !prompt.trim() || !cwd.trim()"
             @click="sendAutonomous"
+            @keydown="ignoreHeldEnter"
           >
             <!-- The unseen label holds the width, so the second press lands
                  where the first did (DRY-96). -->
