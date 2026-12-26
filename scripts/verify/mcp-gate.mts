@@ -651,7 +651,7 @@ async function answeredTwice(): Promise<void> {
     await window.answer(id, "allow");
     const mine = (await rows(id)).filter((r) => r.id === `toolu_${mode}`);
     check(
-      `${mode} allowed it, so the prompt asks a person, on one row`,
+      `${mode} had it, so the prompt asks a person, on one row`,
       up === true && decision(await hook.done).behavior === "allow" && (await rows(id))[0]?.id === `toolu_${mode}` && mine.length === 1 && mine[0].decidedBy === "user",
       JSON.stringify(mine),
     );

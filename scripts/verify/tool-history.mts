@@ -464,9 +464,11 @@ async function main(): Promise<void> {
       await gate(id, call);
       await gate(id, call); // a retried hook
       const rows = (await tools(id)).calls.filter((c) => c.id === call.id);
+      // Only a bypass is an approval: the CLI has yet to decide the others (DRY-129).
+      const want = mode === "bypassPermissions" ? "approved" : "ungated";
       check(
-        `${mode} -> one row, approved by the mode`,
-        rows.length === 1 && rows[0].state === "approved" && rows[0].decidedBy === "mode",
+        `${mode} -> one row, ${want}`,
+        rows.length === 1 && rows[0].state === want && rows[0].decidedBy === (want === "approved" ? "mode" : undefined),
         JSON.stringify(rows),
       );
     }
