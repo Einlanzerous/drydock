@@ -3179,7 +3179,8 @@ variables as `read-token.mts`; it takes `PORT` and `PORT+1`. About 40 seconds.
 (cd daemon && PORT=4422 node --import tsx ../scripts/verify/start-prefix.mts)
 ```
 
-The full run is **5 + 39 × 5 + 1 = 201 passed**.
+The full run, as one process, is **5 + 39 × 5 + 1 = 201 passed**. Run side by side with
+`ONLY=`, as for `read-token.mts`, each mode repeats the log check: 5 + 40 × 5 = 205.
 
 ### Making sure this one still discriminates
 
