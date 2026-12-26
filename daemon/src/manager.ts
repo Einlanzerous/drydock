@@ -1,8 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { CONFIG } from "./config.js";
 import { log } from "./log.js";
 import type { SessionHistoryRecorder } from "./history.js";
-import { forget, listMeta, readExitRecord, readScrollback } from "./sessions-dir.js";
+import {
+  forget,
+  listMeta,
+  readExitRecord,
+  readScrollback,
+  readSupervisorLog,
+  wasEnded,
+} from "./sessions-dir.js";
 import { ConnectionDropped, ProtocolMismatch, SupervisorLink } from "./supervisor/link.js";
+import { confirmedStop, supervisorPids } from "./supervisor/stop.js";
 import type { SessionMeta } from "./supervisor/wire.js";
 import {
   PtySession,
@@ -183,7 +192,8 @@ export class SessionManager {
    *   supervisor alive        → adopt it; the agent never noticed we were gone
    *   ended, no daemon home   → rebuild it from the flushed transcript just far
    *                             enough to write the artefacts DRY-49 promised
-   *   supervisor vanished     → nothing to recover; say so and clean up
+   *   supervisor starting     → give it time, then adopt it (DRY-127)
+   *   supervisor vanished     → stop whatever it left, then clean up
    *
    * Failures here are per-session and never fatal: a daemon that refuses to
    * boot because one index entry is malformed abandons all the others.
@@ -222,15 +232,13 @@ export class SessionManager {
    */
   private async reclaim(meta: SessionMeta): Promise<PtySession | undefined> {
     try {
-      let link: SupervisorLink | undefined;
-      try {
-        link = await SupervisorLink.connect(meta.id);
-      } catch (err) {
-        // A supervisor on its way out drops whoever dials it, having written its
-        // exit record first: with one, the child is over (DRY-125). Without one it
-        // may only have dropped us, so its files stay.
-        if (!(err instanceof ConnectionDropped) || !readExitRecord(meta.id)) throw err;
+      if (wasEnded(meta.id)) {
+        await this.finishEnded(meta);
+        return undefined;
       }
+      let link = await this.dialIndexed(meta);
+      // Launched just before we went down, and not listening yet.
+      if (!link && !meta.killedAt) link = await this.awaitStarting(meta);
       if (link) {
         const session = PtySession.adopt(meta, link, ...this.listeners());
         // Somebody killed this before we went down, and the child evidently
@@ -260,16 +268,7 @@ export class SessionManager {
 
       const exit = readExitRecord(meta.id);
       if (!exit) {
-        // No socket and no parting note: the supervisor was killed outright
-        // (SIGKILL, an OOM, a host that lost power). Whatever it was holding
-        // went with it — the child's PTY master died in the same instant.
-        log.warn("session supervisor vanished without an exit record — nothing to recover", {
-          id: meta.id,
-          command: meta.command,
-          ticket: meta.ticket,
-          ageSec: Math.round((Date.now() - meta.createdAt) / 1000),
-        });
-        forget(meta.id);
+        await this.stopUnreachable(meta);
         return undefined;
       }
 
@@ -357,6 +356,96 @@ export class SessionManager {
       log.warn("could not reconcile a session — skipping it", { id: meta.id, err: String(err) });
       return undefined;
     }
+  }
+
+  /**
+   * A daemon already reported this one over but could not confirm its processes
+   * stopped (DRY-127). Never adopted, never announced again: stopped if it can be.
+   */
+  private async finishEnded(meta: SessionMeta): Promise<void> {
+    // With a record the child has since ended by itself, so nothing is stopped.
+    if (!readExitRecord(meta.id)) {
+      const stopped = await confirmedStop(meta.id);
+      if (!stopped.gone && stopped.reason !== "unsupported_host") {
+        log.error("could not stop an ended session — keeping its files", {
+          id: meta.id,
+          detail: stopped.detail,
+        });
+        return;
+      }
+      log.warn("stopped what an ended session had left running", {
+        id: meta.id,
+        stopped: stopped.signalled.join(",") || undefined,
+      });
+    }
+    forget(meta.id);
+  }
+
+  /** Undefined when there is no supervisor to talk to. */
+  private async dialIndexed(meta: SessionMeta): Promise<SupervisorLink | undefined> {
+    try {
+      return await SupervisorLink.connect(meta.id);
+    } catch (err) {
+      // A supervisor on its way out drops whoever dials it, having written its
+      // exit record first: with one, the child is over (DRY-125). Without one it
+      // may only have dropped us, so its files stay.
+      if (!(err instanceof ConnectionDropped) || !readExitRecord(meta.id)) throw err;
+      return undefined;
+    }
+  }
+
+  /**
+   * A supervisor that is running and has not opened its socket yet is not dead
+   * (DRY-127). Waits for it, as the spawn that launched it would have.
+   */
+  private async awaitStarting(meta: SessionMeta): Promise<SupervisorLink | undefined> {
+    const deadline = Date.now() + CONFIG.spawnReadyMs;
+    while (
+      Date.now() < deadline &&
+      !readExitRecord(meta.id) &&
+      !hasListened(meta.id) &&
+      supervisorPids(meta.id).length > 0
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const link = await this.dialIndexed(meta);
+      if (link) return link;
+    }
+    // It may have bound between the first dial and the look for its process.
+    return readExitRecord(meta.id) ? undefined : this.dialIndexed(meta);
+  }
+
+  /**
+   * No socket and no parting note. Either the supervisor was killed outright, or
+   * it never got as far as listening. An agent that ignores hang-up survives
+   * both, so look before forgetting the only record of it (DRY-127).
+   */
+  private async stopUnreachable(meta: SessionMeta): Promise<void> {
+    // One that did listen and still runs is a session somebody may be relying
+    // on, with its socket gone. Stopping it would be a guess.
+    const running = supervisorPids(meta.id);
+    if (running.length && hasListened(meta.id) && !meta.killedAt) {
+      log.error("a supervisor is running but cannot be reached — leaving it", {
+        id: meta.id,
+        supervisorPid: running.join(","),
+      });
+      return;
+    }
+    const stopped = await confirmedStop(meta.id);
+    if (!stopped.gone && stopped.reason !== "unsupported_host") {
+      log.error("could not stop a session nothing can reach — keeping its files", {
+        id: meta.id,
+        detail: stopped.detail,
+      });
+      return;
+    }
+    log.warn("session supervisor vanished without an exit record — nothing to recover", {
+      id: meta.id,
+      command: meta.command,
+      ticket: meta.ticket,
+      ageSec: Math.round((Date.now() - meta.createdAt) / 1000),
+      stopped: stopped.signalled.join(",") || undefined,
+    });
+    forget(meta.id);
   }
 
   /** The notifiers every PtySession factory takes, in order. */
@@ -493,4 +582,9 @@ export class SessionManager {
     // is one of the disappearances DRY-45 has to be able to explain.
     log.info("session removed from registry", { id, remaining: this.sessions.size });
   }
+}
+
+/** Its own log says it once bound its socket: it finished starting. */
+function hasListened(id: string): boolean {
+  return /\[drydock\/sup\] listening\b/.test(readSupervisorLog(id));
 }

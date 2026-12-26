@@ -10,12 +10,14 @@
 // session's Ready and its next Data frames arrive in the same TCP segment and
 // are decoded in the same loop, so whatever is listening at the moment Ready is
 // seen is what receives them. Same reason `pendingData` exists below.
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import { fileURLToPath } from "node:url";
+import { CONFIG } from "../config.js";
 import { log } from "../log.js";
-import { forget, probeSocket, readExitRecord, sessionPaths, writeMeta } from "../sessions-dir.js";
+import { forget, markEnded, probeSocket, readExitRecord, sessionPaths, writeMeta } from "../sessions-dir.js";
+import { confirmedStop } from "./stop.js";
 import {
   FrameReader,
   Frame,
@@ -29,14 +31,15 @@ import {
 
 const SUPERVISOR_ENTRY = fileURLToPath(new URL("./main.ts", import.meta.url));
 
-/** How long a freshly spawned supervisor gets to bind its socket. */
-const SPAWN_READY_MS = 15_000;
 const SPAWN_POLL_MS = 25;
 const HANDSHAKE_MS = 5_000;
 
 /** Reconnect budget for a socket that dropped while the supervisor still lives. */
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY_MS = 200;
+
+/** `keepFiles`: something of the session may still run, so boot must find it. */
+type ExitHandler = (exitCode: number, keepFiles?: boolean) => void;
 
 export class ProtocolMismatch extends Error {}
 
@@ -64,8 +67,8 @@ export class SupervisorLink {
    * frames after an adopt aren't the ones that go missing.
    */
   private pendingData: string[] = [];
-  private exitCb?: (exitCode: number) => void;
-  private pendingExit?: number;
+  private exitCb?: ExitHandler;
+  private pendingExit?: Parameters<ExitHandler>;
   private reattachCb: (replay: Buffer) => void = () => {};
 
   private ready!: { resolve: () => void; reject: (err: Error) => void };
@@ -79,7 +82,7 @@ export class SupervisorLink {
    * of the intended five tries. Only a completed handshake clears this.
    */
   private recoverAttempts = 0;
-  /** Set once an Exit frame arrives, so a close afterwards is expected. */
+  /** Set once the ending is known or being settled, so a later close is expected. */
   private ended = false;
   private disposed = false;
 
@@ -104,12 +107,12 @@ export class SupervisorLink {
     for (const chunk of buffered) cb(chunk);
   }
 
-  onExit(cb: (exitCode: number) => void): void {
+  onExit(cb: ExitHandler): void {
     this.exitCb = cb;
-    if (this.pendingExit !== undefined) {
-      const code = this.pendingExit;
+    if (this.pendingExit) {
+      const exit = this.pendingExit;
       this.pendingExit = undefined;
-      cb(code);
+      cb(...exit);
     }
   }
 
@@ -228,13 +231,17 @@ export class SupervisorLink {
       case Frame.Exit: {
         this.ended = true;
         const code = decodeJson<{ exitCode: number }>(payload)?.exitCode ?? 0;
-        if (this.exitCb) this.exitCb(code);
-        else this.pendingExit = code;
+        this.exited(code);
         return;
       }
       default:
         log.warn("unknown frame from supervisor", { id: this.id, type });
     }
+  }
+
+  private exited(...exit: Parameters<ExitHandler>): void {
+    if (this.exitCb) this.exitCb(...exit);
+    else this.pendingExit = exit;
   }
 
   /** Reject the pending handshake, if one is still outstanding. */
@@ -282,6 +289,7 @@ export class SupervisorLink {
       }
     }
     if (this.disposed || this.ended) return;
+    // Claimed before anything is awaited: this is now the only path that ends it.
     this.ended = true;
     // Ask the disk how it went before giving up on knowing (DRY-79). The
     // supervisor writes its exit record BEFORE broadcasting the Exit frame, so
@@ -298,6 +306,29 @@ export class SupervisorLink {
     // always meant: the supervisor is gone and nothing wrote down why.
     const record = readExitRecord(this.id);
     const code = record?.exitCode ?? -1;
+    // With no record the agent may be running: a killed supervisor does not take
+    // one that ignores hang-up with it, and one that still runs but cannot be
+    // reached is about to be declared over. Stopped BEFORE the ending is told to
+    // anyone (DRY-127). With a record the session ended by itself, and whatever
+    // it left running is meant to be.
+    let unstopped = false;
+    if (!record) {
+      const stopped = await confirmedStop(this.id);
+      // Shutting down: say nothing, and the next boot finds the files.
+      if (this.disposed) return;
+      if (!stopped.gone && stopped.reason !== "unsupported_host") {
+        unstopped = true;
+        try {
+          markEnded(this.id);
+        } catch (err) {
+          log.warn("could not mark the session as ended", { id: this.id, err: String(err) });
+        }
+        log.error("ending a session whose processes could not be confirmed stopped", {
+          id: this.id,
+          detail: stopped.detail,
+        });
+      }
+    }
     log.warn("supervisor is gone without an exit frame — treating the session as ended", {
       id: this.id,
       supervisorPid: this.helloValue?.pid,
@@ -307,8 +338,7 @@ export class SupervisorLink {
       exitCode: code,
       from: record ? "exit record" : "unknown",
     });
-    if (this.exitCb) this.exitCb(code);
-    else this.pendingExit = code;
+    this.exited(code, unstopped);
   }
 
   write(data: string): void {
@@ -386,20 +416,61 @@ export class SupervisorLink {
    * reason — spawn the server, then poll the socket to a deadline.)
    */
   static async start(meta: SessionMeta): Promise<SupervisorLink> {
+    let launched: ChildProcess | undefined;
     try {
-      return await SupervisorLink.spawn(meta);
+      return await SupervisorLink.spawn(meta, (child) => (launched = child));
     } catch (err) {
-      // The index entry is written before the process exists, so every failure
-      // past that point (exec failed, never bound, handshake died) would leave
-      // a `<id>.json` for a session that never ran — which the next boot then
-      // reports as "supervisor vanished without an exit record" before cleaning
-      // it up, i.e. a scary line about a session nobody ever had.
-      forget(meta.id);
-      throw err;
+      throw await SupervisorLink.abandon(meta, launched, err as Error);
     }
   }
 
-  private static async spawn(meta: SessionMeta): Promise<SupervisorLink> {
+  /**
+   * A failed spawn must leave nothing running (DRY-127): the caller is told
+   * nothing started, and a second try would put two agents in one worktree.
+   *
+   * The index entry goes only once the processes have. It is written before
+   * they exist, so keeping it for a session that never ran would make the next
+   * boot report a supervisor that vanished; removing it under a live one leaves
+   * an agent nothing can find.
+   */
+  private static async abandon(
+    meta: SessionMeta,
+    launched: ChildProcess | undefined,
+    err: Error,
+  ): Promise<Error> {
+    if (!launched) {
+      forget(meta.id);
+      return err;
+    }
+    // Marked first, so a daemon restarted during the stop finishes it rather
+    // than adopting the session.
+    try {
+      writeMeta({ ...meta, killedAt: Date.now() });
+    } catch (writeErr) {
+      log.warn("could not mark the abandoned session", { id: meta.id, err: String(writeErr) });
+    }
+    const stopped = await confirmedStop(meta.id);
+    // Without /proc nothing can be checked. The launched process is still ours
+    // to kill, through a handle that cannot hit a reused pid.
+    if (!stopped.gone && stopped.reason === "unsupported_host") launched.kill("SIGKILL");
+    if (stopped.gone || stopped.reason === "unsupported_host") {
+      forget(meta.id);
+      return err;
+    }
+    log.error("a failed spawn may have left processes running", {
+      id: meta.id,
+      detail: stopped.detail,
+    });
+    return new Error(
+      `${err.message}; its processes could not be confirmed stopped (${stopped.detail}), ` +
+        "so check before starting another",
+    );
+  }
+
+  private static async spawn(
+    meta: SessionMeta,
+    onLaunch: (child: ChildProcess) => void,
+  ): Promise<SupervisorLink> {
     const paths = sessionPaths(meta.id);
     writeMeta(meta);
 
@@ -418,6 +489,7 @@ export class SupervisorLink {
         [...process.execArgv.filter((a) => !a.startsWith("--watch")), SUPERVISOR_ENTRY, paths.meta],
         { detached: true, stdio: ["ignore", out, out] },
       );
+      if (child.pid !== undefined) onLaunch(child);
       // detached + unref: its own process group and session (Node calls setsid
       // for us), and nothing about the daemon's event loop holds a reference.
       child.unref();
@@ -430,14 +502,14 @@ export class SupervisorLink {
         died = -1;
       });
 
-      const deadline = Date.now() + SPAWN_READY_MS;
+      const deadline = Date.now() + CONFIG.spawnReadyMs;
       for (;;) {
         if ((await probeSocket(paths.sock)) === "live") break;
         if (died !== null) {
           throw new Error(`supervisor exited ${died} before binding its socket — see ${paths.log}`);
         }
         if (Date.now() > deadline) {
-          throw new Error(`supervisor did not bind ${paths.sock} within ${SPAWN_READY_MS}ms`);
+          throw new Error(`supervisor did not bind ${paths.sock} within ${CONFIG.spawnReadyMs}ms`);
         }
         await delay(SPAWN_POLL_MS);
       }

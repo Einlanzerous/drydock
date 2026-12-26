@@ -346,6 +346,12 @@ export const CONFIG = {
   port: PORT,
 
   /**
+   * How often each terminal WebSocket is pinged, so that an idle one is not
+   * closed as silent on the way (DRY-131). Under the 30 s the ticket asks for.
+   */
+  wsPingMs: msOrOff(process.env.DRYDOCK_WS_PING_MS, 25 * 1000),
+
+  /**
    * Who may talk to this daemon (DRY-27). See AuthMode above for the three
    * postures and why the third takes two knobs to reach.
    */
@@ -484,6 +490,13 @@ export const CONFIG = {
    * sessions with it when its port changes.
    */
   sessionsDir: process.env.DRYDOCK_SESSIONS_DIR ?? `~/.drydock/sessions-${PORT}`,
+
+  /**
+   * How long a session supervisor gets to open its socket: at a spawn, and at
+   * boot for one launched just before a restart (DRY-127). Past it the session
+   * is given up on and its processes are stopped.
+   */
+  spawnReadyMs: num(process.env.DRYDOCK_SPAWN_READY_MS, 15 * 1000),
 
   /**
    * Workspace state (DRY-28). The daemon owns the desktop arrangement so it

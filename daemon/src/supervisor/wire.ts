@@ -119,6 +119,11 @@ export const SUFFIX = {
    * here as a session.
    */
   tools: ".tools",
+  /**
+   * This session has been reported over while something of it could not be
+   * stopped (DRY-127). Boot finishes the stop and announces nothing.
+   */
+  ended: ".ended",
 } as const;
 
 /** The supervisor's opening statement. Everything the daemon can't re-derive. */
@@ -274,6 +279,8 @@ export interface SessionMeta {
    * the next boot finds a live supervisor and would happily adopt a session the
    * user explicitly killed back onto the desk. Set BEFORE the kill is sent, so
    * reconciliation can finish the job instead of undoing it.
+   *
+   * Also set on a spawn the daemon gives up on, for the same reason (DRY-127).
    */
   killedAt?: number;
 }

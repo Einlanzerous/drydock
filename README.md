@@ -113,7 +113,8 @@ Give it a password (`DRYDOCK_AUTH_PASSWORD`, or a hash from
 view instead of the desk, and everything it does afterwards carries a token —
 the API, the gate stream, and each terminal's WebSocket. Spawned CLIs are
 unaffected; each session's hooks get their own key, good for `/hook/*` and
-nothing else. That is what makes a public hostname (DRY-70) possible at all —
+nothing else (and `/hook/*` is only answered for this machine, sign-in or not).
+That is what makes a public hostname (DRY-70) possible at all —
 TLS encrypts the channel, it does not decide who may open one.
 
 Add `DRYDOCK_MULTI_USER=1` **and** a `DRYDOCK_DATABASE_URL` for accounts: a desk,
