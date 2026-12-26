@@ -18,6 +18,8 @@ const HIDDEN = "…";
 /** What survives a daemon restart, beside the session index. Never input. */
 export interface ToolHistoryFile {
   model?: string;
+  /** The last permission mode the CLI reported, for the handoff (DRY-96). */
+  reportedMode?: string;
   calls: ToolCall[];
   /** What presence needs back after a restart (DRY-107); see PtySession. */
   waitingOn?: WaitingOn;

@@ -41,6 +41,7 @@ import {
   closedOnPurpose,
   createSession,
   fetchConfig,
+  ModeAsks,
   fetchSessionHistory,
   killSession,
   listSessions,
@@ -82,6 +83,14 @@ const providerNamed = ref(false);
 // only to say what "host default" actually means; a daemon that doesn't serve
 // /api/config leaves it undefined and the panel names `manual`.
 const hostRunMode = ref<PermissionMode | undefined>(undefined);
+/** How long that run's gates wait, for the panel's warning (DRY-96). */
+const hostRunTimeoutMs = ref<number | undefined>(undefined);
+/**
+ * Tickets with an unattended launch the daemon has not answered yet (DRY-96).
+ * Here rather than in the panel, so closing and reopening it cannot send a
+ * second one.
+ */
+const launching = reactive(new Set<string>());
 
 /**
  * How long a finished session stays on the desk before clearing itself (DRY-60).
@@ -1673,17 +1682,21 @@ function openTicket(t: Ticket) {
   leaveLink(); // the panel would open underneath the view
   selectedTicket.value = t;
   ticketZ.value = wm.allocZ(); // land it on top of the current windows
-  void refreshWatchers();
+  void refreshFromHost();
 }
 
 /**
- * Asked again on every open, unlike the rest of the config (DRY-106): a token
- * can be issued with no restart, and this desk may have been open for weeks. A
- * failed read keeps the names it had.
+ * Asked again on every open, unlike the rest of the config: a token can be
+ * issued with no restart (DRY-106), the host's unattended mode can change under
+ * a desk that has been open for weeks (DRY-96), and both are things the panel
+ * states. A failed read keeps what it had.
  */
-async function refreshWatchers(): Promise<void> {
+async function refreshFromHost(): Promise<void> {
   const config = await fetchConfig();
-  if (config?.watchers) watchers.value = config.watchers;
+  if (!config) return;
+  if (config.watchers) watchers.value = config.watchers;
+  hostRunMode.value = config.autonomous.permissionMode;
+  hostRunTimeoutMs.value = config.autonomous.permissionTimeoutMs;
 }
 
 // "Spawn Agent" from the ticket detail (DRY-36: the single ticket-spawn path):
@@ -1697,13 +1710,9 @@ function onSendTicket(payload: {
   worktree: string | false;
   branch?: string;
   auto: boolean;
-  autonomous?: boolean;
-  permissionMode?: PermissionMode;
-  visibility?: SessionVisibility;
 }) {
   selectedTicket.value = null;
-  if (payload.autonomous) void spawnAutonomous(payload);
-  else void spawnWorkspace(payload);
+  void spawnWorkspace(payload);
 }
 
 /**
@@ -1717,6 +1726,9 @@ function onSendTicket(payload: {
  * What it is NOT any more is the only path whose prompt the daemon types: a
  * supervised workspace's does too since DRY-88. The difference that remains is
  * the RETURN — nobody is here to press it, so this one submits.
+ *
+ * Throws (DRY-96). The panel stays open for the answer, so a refusal keeps the
+ * prompt somebody edited, and it decides where a failure is shown.
  */
 async function spawnAutonomous(opts: {
   ticket: Ticket;
@@ -1727,7 +1739,10 @@ async function spawnAutonomous(opts: {
   permissionMode?: PermissionMode;
   /** DRY-27: start it where everyone signed in can watch. Absent = private. */
   visibility?: SessionVisibility;
+  /** DRY-96: the second press, for a mode that asks. */
+  acceptGates?: boolean;
 }) {
+  launching.add(opts.ticket.key);
   try {
     await createSession({
       command: "claude",
@@ -1744,6 +1759,7 @@ async function spawnAutonomous(opts: {
       permissionMode: opts.permissionMode,
       visibility: opts.visibility,
       input: opts.prompt,
+      acceptGates: opts.acceptGates,
     });
     await refresh();
     // AFTER the spawn, and not awaited. Notification.requestPermission()
@@ -1753,7 +1769,14 @@ async function spawnAutonomous(opts: {
     // and the button looked broken.
     void askToNotify();
   } catch (e) {
-    actionError.value = String(e);
+    if (e instanceof ModeAsks) {
+      // What the daemon just said is newer than what this page last read.
+      if (!opts.permissionMode) hostRunMode.value = e.permissionMode;
+      hostRunTimeoutMs.value = e.timeoutMs;
+    }
+    throw e;
+  } finally {
+    launching.delete(opts.ticket.key);
   }
 }
 
@@ -2139,6 +2162,7 @@ async function startDesk() {
   // older daemon 404s here and the launch panel just names `manual`.
   void fetchConfig().then((c) => {
     if (c) hostRunMode.value = c.autonomous.permissionMode;
+    if (c) hostRunTimeoutMs.value = c.autonomous.permissionTimeoutMs;
     // Absent on a daemon older than DRY-60; the desk keeps its own default
     // rather than reading a missing field as "never sweep".
     if (c?.desk) clearFinishedAfterMs.value = c.desk.clearFinishedAfterMs;
@@ -2499,6 +2523,10 @@ onBeforeUnmount(stopDesk);
       :ticket="selectedTicket"
       :z="ticketZ"
       :host-mode="hostRunMode"
+      :host-timeout-ms="hostRunTimeoutMs"
+      :busy="launching.has(selectedTicket.key)"
+      :run-autonomous="spawnAutonomous"
+      :report-error="(message: string) => (actionError = message)"
       :agent-prompt="agentPrompt"
       :agent-prompts="agentPrompts"
       :watchers="watchers"

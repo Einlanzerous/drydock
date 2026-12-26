@@ -161,7 +161,7 @@ async function run(mode: Mode, port: number): Promise<void> {
   // The runs below are answerable, which in `multi` means started as shared.
   const visibility = mode.auth === "multi" ? "public" : undefined;
   const unattended = (over: Record<string, unknown> = {}) =>
-    c.spawn({ ticket: "DRY-1", autonomous: true, visibility, ...over });
+    c.spawn({ ticket: "DRY-1", autonomous: true, acceptGates: true, visibility, ...over });
   const id = await unattended();
 
   // 1. every route
@@ -283,14 +283,14 @@ async function run(mode: Mode, port: number): Promise<void> {
   // 4. what it may not know about
   const never = { sessionId: "no-such-id", requestId: crypto.randomUUID() };
   const hidden: [string, string, string | undefined][] = [
-    ["an unattended run with no ticket", await c.spawn({ autonomous: true, visibility }), c.owner],
+    ["an unattended run with no ticket", await c.spawn({ autonomous: true, acceptGates: true, visibility }), c.owner],
     ["a workspace's zsh", await c.spawn({ command: "sh", args: [], companionOf: id, ticket: "DRY-1", visibility }), c.owner],
   ];
   if (mode.auth === "multi") {
     const made = await c.call("POST", "/api/users", c.owner, { name: "colleague", password: PASSWORD });
     if (made.status !== 201) throw new Error(`no second account: ${made.raw}`);
     const other = await login("colleague");
-    const body = { ticket: "DRY-4", autonomous: true };
+    const body = { ticket: "DRY-4", autonomous: true, acceptGates: true };
     hidden.push(["a private run", await c.spawn({ ...body, visibility: "private" }, other), other]);
     hidden.push(["a run nobody chose a visibility for", await c.spawn(body), c.owner]);
     const as = Object.assign(Object.create(Object.getPrototypeOf(c)) as Client, c, { owner: other });

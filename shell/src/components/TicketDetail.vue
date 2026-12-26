@@ -8,7 +8,7 @@ import {
   type TicketComment,
   type TicketDetail,
 } from "../lib/tracker.js";
-import { removeWorktree, resolveRepoCwd, WorktreeNotSafe } from "../lib/daemon.js";
+import { ModeAsks, removeWorktree, resolveRepoCwd, WorktreeNotSafe } from "../lib/daemon.js";
 import type { PermissionMode, SessionVisibility } from "../lib/protocol.js";
 import { isMultiUser } from "../lib/auth.js";
 import { renderMarkdown } from "../lib/markdown.js";
@@ -31,6 +31,17 @@ const props = defineProps<{
   z: number;
   /** The host's autonomous policy, so the picker can name what "default" means. */
   hostMode?: PermissionMode;
+  /** How long an unattended run's gate waits on this host (DRY-96). */
+  hostTimeoutMs?: number;
+  /** An unattended launch of this ticket is waiting on the daemon (DRY-96). */
+  busy?: boolean;
+  /**
+   * Launch an unattended run (DRY-96). A function and not an event, because the
+   * panel waits for the answer and still has to hear it after it has closed.
+   */
+  runAutonomous: (payload: SpawnPayload) => Promise<void>;
+  /** Where a failure goes once the panel has moved on. */
+  reportError: (message: string) => void;
   /**
    * The host's prompt template (DRY-94), `{key}`/`{repo}` unexpanded. Optional
    * so the panel still works standalone; App passes what /api/config served,
@@ -56,11 +67,8 @@ type SpawnPayload = {
   branch?: string;
   // DRY-22: start the agent in auto (hands-off) permission mode.
   auto: boolean;
-  /**
-   * DRY-49: run unattended. No window — the run gets a card on the rail, the
-   * daemon submits the prompt, and gates surface there instead of in a pane.
-   */
-  autonomous?: boolean;
+  /** DRY-96: somebody will answer this unattended run's gates. */
+  acceptGates?: boolean;
   /** DRY-49: how much an autonomous run may do without asking. */
   permissionMode?: PermissionMode;
   /**
@@ -167,6 +175,45 @@ const modeSummary = computed(() => {
   const suffix = runMode.value ? "" : ` (host default: ${effective})`;
   return `${MODE_LABELS[effective]}${suffix}`;
 });
+
+// DRY-96: an unattended run in a mode that asks stops at its first command and
+// fails if nobody answers. The panel says so and asks for a second press. The
+// daemon decides for itself (`isHandsOff`); this is its list, for the picker.
+const HANDS_OFF: ReadonlySet<PermissionMode> = new Set(["auto", "bypassPermissions", "dontAsk"]);
+const effectiveMode = computed<PermissionMode>(() => runMode.value || props.hostMode || "manual");
+const asks = computed(() => !HANDS_OFF.has(effectiveMode.value));
+
+/** A second press on offer. It counts only for this ticket and this mode. */
+const offer = ref<{ key: string; mode: PermissionMode; refused: boolean } | null>(null);
+const armed = computed(
+  () => offer.value?.key === props.ticket.key && offer.value.mode === effectiveMode.value,
+);
+
+const askWarning = computed(() => {
+  const ms = props.hostTimeoutMs;
+  const count = (n: number, unit: string): string => `${n} ${unit}${n === 1 ? "" : "s"}`;
+  const wait = !ms
+    ? "in time"
+    : ms < 60 * 1000
+      ? `within ${count(Math.round(ms / 1000), "second")}`
+      : `within ${count(Math.round(ms / (60 * 1000)), "minute")}`;
+  const refused =
+    armed.value && offer.value?.refused ? `Not started: the mode is ${offer.value.mode}. ` : "";
+  return `${refused}Asks before running commands. If nobody answers ${wait}, the run fails.`;
+});
+
+// Which showing of the panel an answer belongs to: bumped when it moves to
+// another ticket and when it closes.
+let showing = 0;
+watch(
+  () => props.ticket,
+  () => {
+    showing++;
+    offer.value = null;
+  },
+);
+watch(runMode, () => (offer.value = null));
+onBeforeUnmount(() => showing++);
 
 // DRY-15 worktree isolation. `isGit` gates the whole feature (repo-less tickets
 // can't isolate); `isolate` is the user's on/off toggle (default on for a git
@@ -339,7 +386,7 @@ function payload(): SpawnPayload {
 }
 
 function send(): void {
-  if (!prompt.value.trim() || !cwd.value.trim()) return;
+  if (props.busy || !prompt.value.trim() || !cwd.value.trim()) return;
   emit("send", payload());
 }
 
@@ -357,13 +404,24 @@ function send(): void {
  * letting something nobody is watching write into the human's own checkout is
  * how you lose an afternoon.
  */
-function sendAutonomous(): void {
-  if (!prompt.value.trim() || !cwd.value.trim()) return;
+async function sendAutonomous(event: MouseEvent): Promise<void> {
+  if (props.busy || !prompt.value.trim() || !cwd.value.trim()) return;
+  const key = props.ticket.key;
+  const mode = effectiveMode.value;
+  if (asks.value && !armed.value) {
+    offer.value = { key, mode, refused: false };
+    return;
+  }
+  // The second click of a double-click is not the second press: it arrives
+  // before anybody can have read what the first one changed.
+  if (asks.value && event.detail > 1) return;
   const on = isGit.value;
-  emit("send", {
+  const picked = runMode.value;
+  const mine = showing;
+  const request: SpawnPayload = {
     ...payload(),
     auto: false,
-    autonomous: true,
+    acceptGates: asks.value || undefined,
     // Omitted rather than resolved client-side when left on "host default", so
     // changing DRYDOCK_AUTONOMOUS_PERMISSION_MODE takes effect for everyone
     // without a browser having cached last week's answer.
@@ -373,7 +431,17 @@ function sendAutonomous(): void {
     visibility: shared.value ? "public" : undefined,
     worktree: on ? worktreePath.value.trim() : false,
     branch: on ? branch.value.trim() || undefined : undefined,
-  });
+  };
+  try {
+    await props.runAutonomous(request);
+    if (mine === showing) emit("close");
+  } catch (e) {
+    if (e instanceof ModeAsks && mine === showing && runMode.value === picked) {
+      offer.value = { key, mode: e.permissionMode, refused: true };
+    } else {
+      props.reportError(String(e));
+    }
+  }
 }
 
 // Prune the existing worktree (DRY-15): removes it + starts the branch fresh on
@@ -756,7 +824,9 @@ function jumpToThread(): void {
          run on a ticket is watched too, and a single-account daemon has no
          `Shared` to say it beside. Up here for the reason above. -->
     <span v-if="watchedFrom" class="hint watched">{{ watchedFrom }}</span>
-    <div class="actions">
+    <div class="actions" :aria-busy="busy">
+      <!-- DRY-96. In the pinned bar, beside the picker it is about. -->
+      <p v-if="asks" class="asks" role="status">{{ askWarning }}</p>
       <div class="actrow">
         <div class="opts">
           <label class="autotoggle" title="Start the agent in auto (hands-off) permission mode — tools run without approval prompts">
@@ -793,15 +863,15 @@ function jumpToThread(): void {
           <button
             class="auto-run"
             :title="`Run unattended: no window, a card on the rail. Always isolated in a worktree. Will ${modeSummary}.`"
-            :disabled="!prompt.trim() || !cwd.trim()"
+            :disabled="busy || !prompt.trim() || !cwd.trim()"
             @click="sendAutonomous"
           >
-            Run autonomously
+            {{ busy ? "Launching…" : asks && armed ? "Press again to run" : "Run autonomously" }}
           </button>
           <button
             class="send"
             title="Open a workspace: agent + this ticket in a drawer + a co-located zsh shell (both minimized)"
-            :disabled="!prompt.trim() || !cwd.trim()"
+            :disabled="busy || !prompt.trim() || !cwd.trim()"
             @click="send"
           >
             Spawn Agent
@@ -1271,6 +1341,12 @@ function jumpToThread(): void {
 .btns {
   justify-content: flex-end;
   margin-left: auto;
+}
+.asks {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #d6a651;
 }
 .hint {
   /* Its own top margin now that it sits between the prompt and `.actions`

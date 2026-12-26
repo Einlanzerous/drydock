@@ -274,7 +274,7 @@ try {
 
   console.log("1. each hook route, fired while the spawn is held");
   for (const route of ROUTES) {
-    const h = await hold("listen", route, { autonomous: true, ticket: "DRY-1", permissionMode: "manual" });
+    const h = await hold("listen", route, { autonomous: true, acceptGates: true, ticket: "DRY-1", permissionMode: "manual" });
     check(`${route}: not answered while the spawn is held`, status(h.dir) === undefined, `HTTP ${status(h.dir)}`);
     const tools = await fetch(`${API}/api/sessions/${h.id}/tools`, { headers: auth() });
     check(`${route}: nothing shows the session yet`,
@@ -305,7 +305,7 @@ try {
 
   console.log("\n2. who waits and who does not");
   {
-    const h = await hold("listen", "activity", { autonomous: true, ticket: "DRY-2" });
+    const h = await hold("listen", "activity", { autonomous: true, acceptGates: true, ticket: "DRY-2" });
     const wrong = ["pretooluse", "permissionrequest", "posttooluse", "sessionstart"].map((r) => post(r, h.id, "not-the-key"));
     const quiet = ["activity", "stop"].map((r) => post(r, h.id, "not-the-key"));
     const get = post("sessionstart", h.id, h.agent.key, undefined, "GET");
@@ -330,7 +330,7 @@ try {
 
   console.log("\n3. a client that leaves while waiting");
   {
-    const h = await hold("listen", "activity", { autonomous: true });
+    const h = await hold("listen", "activity", { autonomous: true, acceptGates: true });
     const leaving = new AbortController();
     const gates = ["pretooluse", "permissionrequest"].map((r) => post(r, h.id, h.agent.key, leaving.signal));
     await sleep(300);
