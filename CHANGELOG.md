@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.14.0](https://github.com/Einlanzerous/drydock/compare/v1.13.0...v1.14.0) (2026-12-26)
+
+
+### Features
+
+* **daemon:** ping terminal sockets and take hooks only from this machine (DRY-131) ([#123](https://github.com/Einlanzerous/drydock/issues/123)) ([e00aacc](https://github.com/Einlanzerous/drydock/commit/e00aacc0c802153877607715c105b5d559ca0b59))
+* **daemon:** reserve the ddstart_ token prefix (DRY-138) ([#118](https://github.com/Einlanzerous/drydock/issues/118)) ([aafa090](https://github.com/Einlanzerous/drydock/commit/aafa090c812b8821eed68db9a2a57d678527affa))
+
+
+### Bug Fixes
+
+* **daemon:** count a parent's approved plan in the decision and full prompts (DRY-128) ([#119](https://github.com/Einlanzerous/drydock/issues/119)) ([ca85ede](https://github.com/Einlanzerous/drydock/commit/ca85ede03145e9245c1cb494f5e043f9f3131949))
+* **daemon:** let the CLI decide under auto and dontAsk (DRY-129) ([#122](https://github.com/Einlanzerous/drydock/issues/122)) ([24a51a3](https://github.com/Einlanzerous/drydock/commit/24a51a3d6bfb58be0d229940d6258b5268623fe7))
+* **daemon:** stop a session's processes before forgetting it (DRY-127) ([#120](https://github.com/Einlanzerous/drydock/issues/120)) ([831ad58](https://github.com/Einlanzerous/drydock/commit/831ad58d9e907d1e20c4b6dab3ef2aa593906294))
+
 ## [1.13.0](https://github.com/Einlanzerous/drydock/compare/v1.12.0...v1.13.0) (2026-12-25)
 
 
