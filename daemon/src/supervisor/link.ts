@@ -10,12 +10,14 @@
 // session's Ready and its next Data frames arrive in the same TCP segment and
 // are decoded in the same loop, so whatever is listening at the moment Ready is
 // seen is what receives them. Same reason `pendingData` exists below.
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import { fileURLToPath } from "node:url";
+import { CONFIG } from "../config.js";
 import { log } from "../log.js";
 import { forget, probeSocket, readExitRecord, sessionPaths, writeMeta } from "../sessions-dir.js";
+import { confirmedStop } from "./stop.js";
 import {
   FrameReader,
   Frame,
@@ -29,8 +31,6 @@ import {
 
 const SUPERVISOR_ENTRY = fileURLToPath(new URL("./main.ts", import.meta.url));
 
-/** How long a freshly spawned supervisor gets to bind its socket. */
-const SPAWN_READY_MS = 15_000;
 const SPAWN_POLL_MS = 25;
 const HANDSHAKE_MS = 5_000;
 
@@ -386,20 +386,61 @@ export class SupervisorLink {
    * reason — spawn the server, then poll the socket to a deadline.)
    */
   static async start(meta: SessionMeta): Promise<SupervisorLink> {
+    let launched: ChildProcess | undefined;
     try {
-      return await SupervisorLink.spawn(meta);
+      return await SupervisorLink.spawn(meta, (child) => (launched = child));
     } catch (err) {
-      // The index entry is written before the process exists, so every failure
-      // past that point (exec failed, never bound, handshake died) would leave
-      // a `<id>.json` for a session that never ran — which the next boot then
-      // reports as "supervisor vanished without an exit record" before cleaning
-      // it up, i.e. a scary line about a session nobody ever had.
-      forget(meta.id);
-      throw err;
+      throw await SupervisorLink.abandon(meta, launched, err as Error);
     }
   }
 
-  private static async spawn(meta: SessionMeta): Promise<SupervisorLink> {
+  /**
+   * A failed spawn must leave nothing running (DRY-127): the caller is told
+   * nothing started, and a second try would put two agents in one worktree.
+   *
+   * The index entry goes only once the processes have. It is written before
+   * they exist, so keeping it for a session that never ran would make the next
+   * boot report a supervisor that vanished; removing it under a live one leaves
+   * an agent nothing can find.
+   */
+  private static async abandon(
+    meta: SessionMeta,
+    launched: ChildProcess | undefined,
+    err: Error,
+  ): Promise<Error> {
+    if (!launched) {
+      forget(meta.id);
+      return err;
+    }
+    // Marked first, so a daemon restarted during the stop finishes it rather
+    // than adopting the session.
+    try {
+      writeMeta({ ...meta, killedAt: Date.now() });
+    } catch (writeErr) {
+      log.warn("could not mark the abandoned session", { id: meta.id, err: String(writeErr) });
+    }
+    const stopped = await confirmedStop(meta.id);
+    // Without /proc nothing can be checked. The launched process is still ours
+    // to kill, through a handle that cannot hit a reused pid.
+    if (!stopped.gone && stopped.reason === "unsupported_host") launched.kill("SIGKILL");
+    if (stopped.gone || stopped.reason === "unsupported_host") {
+      forget(meta.id);
+      return err;
+    }
+    log.error("a failed spawn may have left processes running", {
+      id: meta.id,
+      detail: stopped.detail,
+    });
+    return new Error(
+      `${err.message}; its processes could not be confirmed stopped (${stopped.detail}), ` +
+        "so check before starting another",
+    );
+  }
+
+  private static async spawn(
+    meta: SessionMeta,
+    onLaunch: (child: ChildProcess) => void,
+  ): Promise<SupervisorLink> {
     const paths = sessionPaths(meta.id);
     writeMeta(meta);
 
@@ -418,6 +459,7 @@ export class SupervisorLink {
         [...process.execArgv.filter((a) => !a.startsWith("--watch")), SUPERVISOR_ENTRY, paths.meta],
         { detached: true, stdio: ["ignore", out, out] },
       );
+      if (child.pid !== undefined) onLaunch(child);
       // detached + unref: its own process group and session (Node calls setsid
       // for us), and nothing about the daemon's event loop holds a reference.
       child.unref();
@@ -430,14 +472,14 @@ export class SupervisorLink {
         died = -1;
       });
 
-      const deadline = Date.now() + SPAWN_READY_MS;
+      const deadline = Date.now() + CONFIG.spawnReadyMs;
       for (;;) {
         if ((await probeSocket(paths.sock)) === "live") break;
         if (died !== null) {
           throw new Error(`supervisor exited ${died} before binding its socket — see ${paths.log}`);
         }
         if (Date.now() > deadline) {
-          throw new Error(`supervisor did not bind ${paths.sock} within ${SPAWN_READY_MS}ms`);
+          throw new Error(`supervisor did not bind ${paths.sock} within ${CONFIG.spawnReadyMs}ms`);
         }
         await delay(SPAWN_POLL_MS);
       }

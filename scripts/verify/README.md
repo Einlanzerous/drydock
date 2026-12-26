@@ -3323,6 +3323,9 @@ read. For the exit cases the daemon is also SIGSTOPped, so the exit is waiting
 for it when it attaches. The history row is checked against a stand-in store with
 a slow insert.
 
+Since DRY-127 a failed spawn also stops the hook's own processes, so the failed
+spawn case starts its hook where the stop cannot trace it (`--stub-escape`).
+
 ### Making sure this one still discriminates
 
 `DAEMON_ROOT` against the unpatched daemon (`3ff0daa`): **28 passed, 22 failed**.
@@ -3339,3 +3342,48 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 | a gate is left up for a hook that has gone | 2 |
 | `sessionstart` does not wait | 4 |
 | the agent id is not written behind the row's insert | 1 |
+
+## confirmed-stop.mts (DRY-127)
+
+A spawn that times out leaves no process behind, a daemon restarted while a
+supervisor is still starting adopts it, an orphaned agent that ignores hang-up
+is stopped at boot, and another daemon's sessions are left alone even when they
+carry the dead session's `DRYDOCK_SESSION_ID`. Starts its own daemons on :4730
+(`PORT` overrides) and the port after it. Linux only, no CLI, tracker or
+browser. Run it when touching `daemon/src/supervisor/stop.ts`,
+`SupervisorLink.start` or `SessionManager.reconcile`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/confirmed-stop.mts)
+```
+
+**34 passed**, in about half a minute.
+
+The code under test signals processes. While changing it, run the harness in a
+container, where `/proc` holds only what the harness started:
+
+```sh
+root=$(git rev-parse --show-toplevel)
+node=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+docker run --rm --init --network none --user "$(id -u):$(id -g)" \
+  -v "${node}:${node}:ro" -v "${root}:${root}:ro" -w "${root}/daemon" \
+  -e PATH="${node}/bin:/usr/bin:/bin" ubuntu:24.04 \
+  node --import tsx ../scripts/verify/confirmed-stop.mts
+```
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT` against the unpatched daemon (`2799059`): **14 passed, 12
+failed** (it has no function to call, so the last section is one failure).
+
+One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
+
+| mutation | fails |
+|---|---|
+| no environment search | 9 |
+| supervisors not asked before environments | 2 |
+| no SIGKILL | 11 |
+| no wait at boot for a starting supervisor | 3 |
+| a supervisor recording elsewhere is not refused | 2 |
+| one that had listened is stopped too | 2 |
+| a failed spawn is not stopped | 3 |

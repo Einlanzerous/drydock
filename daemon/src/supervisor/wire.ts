@@ -274,6 +274,8 @@ export interface SessionMeta {
    * the next boot finds a live supervisor and would happily adopt a session the
    * user explicitly killed back onto the desk. Set BEFORE the kill is sent, so
    * reconciliation can finish the job instead of undoing it.
+   *
+   * Also set on a spawn the daemon gives up on, for the same reason (DRY-127).
    */
   killedAt?: number;
 }

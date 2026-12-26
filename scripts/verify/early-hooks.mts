@@ -84,10 +84,14 @@ if (process.argv[1]?.includes("supervisor/main")) {
 `,
 );
 
-fs.writeFileSync(`${VERIFY}/bin/curl`, `#!/bin/sh\nexec ${CURL} --trace-ascii "$HOOK_TRACE" "$@"\n`, { mode: 0o755 });
+fs.writeFileSync(`${VERIFY}/bin/curl`, `#!/bin/sh\nexec \${HOOK_ESCAPE:+env -u DRYDOCK_SESSION_ID} ${CURL} --trace-ascii "$HOOK_TRACE" "$@"\n`, { mode: 0o755 });
 
 // Runs the named hook first thing, then stays until told to leave. Detached and
 // deaf to SIGHUP, so a hook outlives its agent and its supervisor.
+//
+// A failed spawn now stops every process it can trace to the session (DRY-127),
+// the hook included. `--stub-escape` starts it untraceably, orphaned and with no
+// DRYDOCK_SESSION_ID at exec, so there is still somebody to read the answer.
 fs.writeFileSync(
   `${VERIFY}/bin/claude`,
   `#!/usr/bin/env node
@@ -101,10 +105,18 @@ fs.mkdirSync(dir);
 const settings = JSON.parse(fs.readFileSync(argv[argv.indexOf("--settings") + 1], "utf8"));
 const command = Object.values(settings.hooks).flat().flatMap((e) => e.hooks).map((h) => h.command)
   .find((c) => c.includes("/hook/" + route + '"'));
-const child = spawn("sh", ["-c", command + "\\n: > " + dir + "/done"], {
+const escape = argv.includes("--stub-escape");
+const env = { ...process.env, HOOK_TRACE: dir + "/trace" };
+let script = command + "\\n: > " + dir + "/done";
+if (escape) {
+  script = "export DRYDOCK_SESSION_ID=" + env.DRYDOCK_SESSION_ID + "\\n" + script;
+  delete env.DRYDOCK_SESSION_ID;
+  env.HOOK_ESCAPE = "1";
+}
+const child = spawn("sh", escape ? ["-c", 'exec 3<&0; sh -c "$0" <&3 &', script] : ["-c", script], {
   detached: true,
   stdio: ["pipe", fs.openSync(dir + "/out", "w"), "ignore"],
-  env: { ...process.env, HOOK_TRACE: dir + "/trace" },
+  env,
 });
 child.stdin.end(JSON.stringify({ tool_name: route === "permissionrequest" ? "mcp__x__y" : "Bash",
   tool_input: { command: "echo hi" }, tool_use_id: "toolu_1", permission_mode: "default",
@@ -217,14 +229,19 @@ const status = (dir: string): number | undefined => {
   return line ? Number(line[1]) : undefined;
 };
 
-async function hold(what: "listen" | "attach", route: string, extra: Record<string, unknown> = {}): Promise<Held> {
+async function hold(
+  what: "listen" | "attach",
+  route: string,
+  extra: Record<string, unknown> = {},
+  flags: string[] = [],
+): Promise<Held> {
   for (const f of fs.readdirSync(HOLD)) fs.rmSync(HOLD + f);
   fs.writeFileSync(HOLD + what, "");
   const before = new Set(fs.readdirSync(RAN));
   const spawned = fetch(`${API}/api/sessions`, {
     method: "POST",
     headers: auth(),
-    body: JSON.stringify({ command: "claude", cwd: `${VERIFY}/cwd`, worktree: false, args: [`--stub-hook=${route}`], ...extra }),
+    body: JSON.stringify({ command: "claude", cwd: `${VERIFY}/cwd`, worktree: false, args: [`--stub-hook=${route}`, ...flags], ...extra }),
   }).then(async (res) => ({ status: res.status, id: ((await res.json()) as Partial<SpawnResponse>).session?.id }));
   let id = "";
   const up = await until(() => {
@@ -375,7 +392,7 @@ try {
 
   console.log("\n5. a spawn that fails");
   {
-    const h = await hold("listen", "pretooluse");
+    const h = await hold("listen", "pretooluse", {}, ["--stub-escape"]);
     const quiet = post("activity", h.id, h.agent.key);
     await sleep(200);
     process.kill(h.agent.supervisor, "SIGKILL");

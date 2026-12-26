@@ -226,6 +226,15 @@ export function readScrollback(id: string): Buffer | undefined {
   }
 }
 
+/** The supervisor's own log; empty when it has none. */
+export function readSupervisorLog(id: string): string {
+  try {
+    return fs.readFileSync(sessionPaths(id).log, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 /** Write-then-rename and owner-only, as writeMeta. Throws; the caller decides. */
 export function writeToolHistory(id: string, saved: ToolHistoryFile): void {
   const file = sessionPaths(id).tools;
