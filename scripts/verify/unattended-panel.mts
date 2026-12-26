@@ -199,7 +199,8 @@ async function ticket(d: Desk, key: string): Promise<void> {
 async function shot(d: Desk, name: string): Promise<void> {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
-  await d.page.locator(panel).screenshot({ path: `${SHOTS}/${name}.png` });
+  // Without the toasts: restarting the daemon under the page raises one.
+  await d.page.locator(panel).screenshot({ path: `${SHOTS}/${name}.png`, style: ".toasts { visibility: hidden }" });
 }
 
 const WARNING = (wait: string): string =>
@@ -235,8 +236,16 @@ async function scenarios(browser: Browser, name: string): Promise<void> {
   await ticket(d, "SWY-7");
   await ticket(d, "SWY-12");
   await pick(d, "");
+  const before = (await run(d).boundingBox())!;
   await run(d).click();
   await sleep(500);
+  const after = (await run(d).boundingBox())!;
+  // The second press goes where the first one did.
+  check(
+    "the button stays put when it offers it",
+    Math.abs(after.x - before.x) < 1 && Math.abs(after.y - before.y) < 1 && Math.abs(after.width - before.width) < 1,
+    `${[before.x, before.y, before.width].map(Math.round)} -> ${[after.x, after.y, after.width].map(Math.round)}`,
+  );
   check("one press sends nothing", d.sent.length === 0, `${d.sent.length} sent`);
   check("and offers the second", (await label(d)) === "Press again to run", await label(d));
   await shot(d, `${name}-second-press`);

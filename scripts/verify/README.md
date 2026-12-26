@@ -3538,7 +3538,7 @@ the panel moved on. Starts its own daemon on :4480 (`PORT`) and Vite on :4481
 node --import tsx scripts/verify/unattended-panel.mts
 ```
 
-**78 passed** (39 a browser). `SHOTS=<dir>` also writes screenshots.
+**80 passed** (40 a browser). `SHOTS=<dir>` also writes screenshots.
 
-`SHELL_ROOT` against the unpatched shell (`831ad58`): **8 passed, 12 failed**.
+`SHELL_ROOT` against the unpatched shell (`831ad58`): **8 passed, 10 failed**.
 Each browser stops partway, at the first thing that isn't there.

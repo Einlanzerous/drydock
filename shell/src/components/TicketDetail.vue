@@ -866,7 +866,12 @@ function jumpToThread(): void {
             :disabled="busy || !prompt.trim() || !cwd.trim()"
             @click="sendAutonomous"
           >
-            {{ busy ? "Launching…" : asks && armed ? "Press again to run" : "Run autonomously" }}
+            <!-- The unseen label holds the width, so the second press lands
+                 where the first did (DRY-96). -->
+            <span class="stack">
+              <span class="sizer" aria-hidden="true">Run autonomously</span>
+              <span>{{ busy ? "Launching…" : asks && armed ? "Press again to run" : "Run autonomously" }}</span>
+            </span>
           </button>
           <button
             class="send"
@@ -1341,6 +1346,16 @@ function jumpToThread(): void {
 .btns {
   justify-content: flex-end;
   margin-left: auto;
+}
+.stack {
+  display: inline-grid;
+  justify-items: center;
+}
+.stack > * {
+  grid-area: 1 / 1;
+}
+.sizer {
+  visibility: hidden;
 }
 .asks {
   margin: 0;
