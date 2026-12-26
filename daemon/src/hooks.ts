@@ -340,6 +340,26 @@ export const CLAUDE_SETTINGS_PATH_AUTONOMOUS = path.join(
   "drydock-claude-settings-autonomous.json",
 );
 
+/**
+ * The CLI got a prompt (DRY-139): the first proof that a run a start token began
+ * is under way. Printed, not discarded, because the daemon answers `block` when
+ * the CLI is in a mode the run may not have; its ordinary `{}` adds nothing to
+ * the conversation. Stop's curl and budget, which the CLI's own 30 s for this
+ * event would cut short.
+ */
+const promptSubmitted = {
+  hooks: [
+    {
+      type: "command",
+      timeout: 45,
+      command: withRetry(
+        `curl -s -m 8 -X POST "$DRYDOCK_DAEMON_URL/hook/promptsubmit" -H "Content-Type: application/json" -H "X-Drydock-Session: $DRYDOCK_SESSION_ID" -H "X-Drydock-Key: $DRYDOCK_SESSION_KEY" --data-binary @-`,
+        { body: true },
+      ),
+    },
+  ],
+};
+
 writeSettings(
   CLAUDE_SETTINGS_PATH,
   JSON.stringify({ hooks: { PreToolUse: [gate(SUPERVISED_WAIT_S)], ...promptHooks(SUPERVISED_WAIT_S), ...common } }, null, 2),
@@ -350,6 +370,8 @@ writeSettings(
     {
       hooks: {
         PreToolUse: [gate(UNATTENDED_WAIT_S), report, mcpReport],
+        // Unattended runs only: nothing asks this of a supervised one.
+        UserPromptSubmit: [promptSubmitted],
         ...promptHooks(UNATTENDED_WAIT_S),
         ...common,
       },

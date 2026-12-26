@@ -289,6 +289,41 @@ In Signet it is a second secret in Switchyard's project. Each answer is one line
 the daemon log, `gate answered`, with the person Switchyard named, the ticket, the
 tool and the decision. The reason and the command are not logged.
 
+### Letting Switchyard start runs (DRY-139)
+
+**Do not issue this token until DRY-140 is released too.** Until then nothing tells
+Switchyard how a run ended, so every run would end there as `unknown`, and no
+session is closed.
+
+Before issuing it:
+
+- DRY-127, DRY-129 and DRY-128 are in the running release.
+- Drydock's tracker token has `runs:write`, and belongs to the Switchyard user
+  named in Switchyard's `DRYDOCK_AGENT_USER`. A start checks that the run is
+  claimed by that user, and only a run's own agent may end it.
+- With accounts on, `DRYDOCK_TICKET_RUN_OWNER` names the account that owns these
+  runs. Every start is refused until it does.
+- `git fetch` from each repo's `origin` works from the daemon's bare environment,
+  with no SSH agent and no prompt.
+- `claude` has been run once in each repo and the folder trusted. In an untrusted
+  one the CLI asks first, the prompt is typed into that question, the agent exits
+  and the start is refused as `agent_exited`.
+
+```sh
+node --import tsx scripts/access-token.mts issue switchyard --audience start | <store it in Signet>
+node --import tsx scripts/access-token.mts revoke switchyard --audience start
+```
+
+Revoking turns it off without a restart. Running sessions are unaffected. What a
+stolen one can do is in the README. Settings: `DRYDOCK_TICKET_RUN_OWNER`,
+`DRYDOCK_TICKET_RUNS_MAX`, `DRYDOCK_TICKET_RUN_CONFIRM_MS`.
+
+Records are in `ticket-runs/` under the daemon's sessions directory, one file a
+run. `could not stop the agent of a failed start` in the log names a process to
+end by hand; the daemon keeps trying, and reports the run as `starting` until it
+is gone. Do not roll back below DRY-138 once a start token exists: an older daemon
+with auth off treats it as the owner.
+
 ## Shell (container)
 
 Built and pushed by `.github/workflows/publish-shell.yml`, which publishes two

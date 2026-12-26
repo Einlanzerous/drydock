@@ -1,5 +1,6 @@
 // Issue, list and revoke the tokens that let another service watch ticketed runs
-// (DRY-106) or answer their gates (DRY-109). One token does one or the other.
+// (DRY-106), answer their gates (DRY-109) or start them (DRY-139). One token
+// does one of those.
 //
 //   node --import tsx scripts/access-token.mts issue switchyard | signet set …
 //   node --import tsx scripts/access-token.mts issue switchyard --expires 2027-06-30
@@ -31,7 +32,7 @@ console.log = console.error;
 const { CONFIG } = await import("../daemon/src/config.js");
 const { expandHome } = await import("../daemon/src/repos.js");
 
-const USAGE = `usage: access-token.mts issue <name> [--audience read|answer] [--expires YYYY-MM-DD] [--show]
+const USAGE = `usage: access-token.mts issue <name> [--audience read|answer|start] [--expires YYYY-MM-DD] [--show]
        access-token.mts list
        access-token.mts revoke <name> --audience <audience>
 `;
@@ -99,7 +100,7 @@ switch (command) {
     const who = wantName();
     const audience = (values.audience ?? "read") as Audience;
     if (!AUDIENCES.includes(audience)) {
-      fail("--audience is read or answer. No token does both: issue one of each");
+      fail("--audience is read or answer, or start. No token does both watching and answering: issue one of each");
     }
     const expiresAt = values.expires === undefined ? null : endOfDay(values.expires);
     // Before anything is written, so a refusal leaves nothing behind.
@@ -139,7 +140,7 @@ switch (command) {
   case "revoke": {
     const who = wantName();
     // Required, so taking back one kind can't take the other along unnoticed.
-    if (!values.audience) fail("say which kind: --audience read or --audience answer");
+    if (!values.audience) fail("say which kind: --audience read, answer or start");
     const tokens = onFile();
     const kept = tokens.filter((t) => t.name !== who || t.audience !== values.audience);
     if (kept.length === tokens.length) fail(`${who} has no ${values.audience} token`);

@@ -34,6 +34,8 @@ export class SessionManager {
    * settles when its spawn does, so the spawn's own deadlines bound the wait.
    */
   private readonly spawning = new Map<string, Promise<void>>();
+  /** What each of those was asked for, so a check can count it (DRY-139). */
+  private readonly spawningOpts = new Map<string, SpawnOptions>();
 
   /**
    * Session history, when the tier keeps any (DRY-56).
@@ -154,11 +156,15 @@ export class SessionManager {
    * socket before the session is real. Callers must await it — answering 201
    * before the socket exists makes every attach a race.
    */
-  async create(opts: SpawnOptions): Promise<PtySession> {
-    // Minted here so it is known before the supervisor starts the agent.
-    const id = randomUUID();
+  async create(
+    opts: SpawnOptions,
+    // Minted here so it is known before the supervisor starts the agent. A
+    // caller that has to write it down first passes its own (DRY-139).
+    id: string = randomUUID(),
+  ): Promise<PtySession> {
     let settle!: () => void;
     this.spawning.set(id, new Promise((resolve) => (settle = resolve)));
+    this.spawningOpts.set(id, opts);
     try {
       const session = await PtySession.spawn(id, opts, ...this.listeners());
       this.sessions.set(session.id, session);
@@ -168,8 +174,14 @@ export class SessionManager {
       return session;
     } finally {
       this.spawning.delete(id);
+      this.spawningOpts.delete(id);
       settle();
     }
+  }
+
+  /** Spawns under way, which `list` does not show yet. */
+  pendingSpawns(): Array<[string, SpawnOptions]> {
+    return [...this.spawningOpts];
   }
 
   /**
@@ -197,9 +209,12 @@ export class SessionManager {
    *
    * Failures here are per-session and never fatal: a daemon that refuses to
    * boot because one index entry is malformed abandons all the others.
+   *
+   * `held` names sessions somebody else is settling, which are left alone here
+   * and handed back through `reclaimOne` (DRY-139).
    */
-  async reconcile(): Promise<void> {
-    const metas = listMeta();
+  async reconcile(held: ReadonlySet<string> = new Set()): Promise<void> {
+    const metas = listMeta().filter((meta) => !held.has(meta.id));
     if (metas.length === 0) return;
     log.info("reconciling sessions from the index", { found: metas.length });
 
@@ -221,6 +236,14 @@ export class SessionManager {
     }
 
     log.info("reconciliation complete", { adopted: this.sessions.size });
+  }
+
+  /** `reconcile` for one session it was told to leave alone. */
+  async reclaimOne(meta: SessionMeta): Promise<void> {
+    const session = await this.reclaim(meta);
+    if (!session) return;
+    this.sessions.set(session.id, session);
+    if (session.running) this.emitPresence(session);
   }
 
   /**

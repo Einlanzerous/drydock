@@ -362,6 +362,16 @@ export function hostSessionsDirs(): string[] {
  */
 export function occupiedDirs(): string[] {
   const out: string[] = [];
+  for (const meta of hostMetas()) {
+    if (typeof meta.cwd === "string") out.push(meta.cwd);
+    if (typeof meta.worktree === "string") out.push(meta.worktree);
+  }
+  return out;
+}
+
+/** What every daemon on this host has on file about its sessions (DRY-139). */
+export function hostMetas(): Array<Partial<SessionMeta>> {
+  const out: Array<Partial<SessionMeta>> = [];
   for (const dir of hostSessionsDirs()) {
     let entries: string[];
     try {
@@ -379,8 +389,7 @@ export function occupiedDirs(): string[] {
       // same. Anything with a cwd counts, whatever version wrote it.
       try {
         const meta = JSON.parse(fs.readFileSync(path.join(dir, entry), "utf8")) as Partial<SessionMeta>;
-        if (typeof meta.cwd === "string") out.push(meta.cwd);
-        if (typeof meta.worktree === "string") out.push(meta.worktree);
+        if (meta && typeof meta === "object") out.push(meta);
       } catch {
         /* half-written or not ours — nothing to learn from it */
       }

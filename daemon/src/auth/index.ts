@@ -327,6 +327,15 @@ export class Auth {
   }
 
   /** A short-lived credential for the two transports that can't carry a header. */
+  /**
+   * The account with this name, for work a daemon starts on somebody's behalf
+   * (DRY-139). Undefined without accounts. Throws when the store can't be asked.
+   */
+  async accountByName(name: string): Promise<{ id: string; name: string } | undefined> {
+    const user = await this.store.users?.byName(name);
+    return user ? { id: user.id, name: user.name } : undefined;
+  }
+
   streamToken(identity: Identity): string {
     return mintToken(
       { id: identity.id, name: identity.name, tokenEpoch: identity.epoch },

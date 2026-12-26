@@ -35,7 +35,7 @@ const PORT = Number(process.env.PORT ?? 4440);
 const DATABASE_URL = process.env.DRY131_DATABASE_URL;
 const PASSWORD = randomBytes(16).toString("hex");
 const REFUSAL = "hook rejected — not from this machine";
-const ROUTES = ["pretooluse", "permissionrequest", "activity", "posttooluse", "stop", "sessionstart"];
+const ROUTES = ["pretooluse", "permissionrequest", "activity", "posttooluse", "stop", "sessionstart", "promptsubmit"];
 /** The ticket's promise, and how long the default is watched for. */
 const PING_WITHIN_MS = 30 * 1000;
 const WATCH_MS = 56 * 1000;

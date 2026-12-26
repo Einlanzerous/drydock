@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/ticket-runs/0b9a3c1e-6a4e-4f39-9d55-2f6a1c7d8e90"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "state": "started",
+      "session_id": "<uuid>",
+      "host": "<string>",
+      "branch": "agent/DRY-7"
+    }
+  }
+}

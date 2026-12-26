@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/ticket-runs",
+    "body": {
+      "ticket": "DRY-8",
+      "run_id": "0b9a3c1e-6a4e-4f39-9d55-2f6a1c7d8e90",
+      "not_after": "2026-12-26T12:30:00Z"
+    }
+  },
+  "response": {
+    "status": 409,
+    "body": {
+      "error": "<string>"
+    }
+  }
+}

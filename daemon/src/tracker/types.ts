@@ -332,6 +332,12 @@ export interface TrackerProvider {
   transition?(key: string, to: string): Promise<void>;
   /** Say what one session on this ticket is doing (DRY-107); presence.ts is the only caller. */
   presence?(key: string, report: PresenceReport, timeoutMs: number): Promise<void>;
+  /**
+   * Has the tracker claimed run `runId` on this ticket, for this daemon, with no
+   * session on it yet (DRY-139)? A start with a start token is refused unless it
+   * answers `claimed`. Throws when the tracker could not be asked.
+   */
+  claim?(key: string, runId: string): Promise<{ claimed: true } | { claimed: false; why: string }>;
 }
 
 /** What the shell needs to know about the active provider (no credentials). */
