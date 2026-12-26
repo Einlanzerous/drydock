@@ -466,6 +466,13 @@ export const CONFIG = {
   sessionsDir: process.env.DRYDOCK_SESSIONS_DIR ?? `~/.drydock/sessions-${PORT}`,
 
   /**
+   * How long a session supervisor gets to open its socket: at a spawn, and at
+   * boot for one launched just before a restart (DRY-127). Past it the session
+   * is given up on and its processes are stopped.
+   */
+  spawnReadyMs: num(process.env.DRYDOCK_SPAWN_READY_MS, 15 * 1000),
+
+  /**
    * Workspace state (DRY-28). The daemon owns the desktop arrangement so it
    * follows the person rather than the browser profile that happened to draw it.
    *

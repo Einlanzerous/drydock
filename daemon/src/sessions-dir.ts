@@ -58,6 +58,7 @@ export interface SessionPaths {
   scrollback: string;
   log: string;
   tools: string;
+  ended: string;
 }
 
 let ensured = false;
@@ -112,6 +113,7 @@ export function sessionPaths(id: string): SessionPaths {
     scrollback: path.join(dir, `${id}${SUFFIX.scrollback}`),
     log: path.join(dir, `${id}${SUFFIX.log}`),
     tools: path.join(dir, `${id}${SUFFIX.tools}`),
+    ended: path.join(dir, `${id}${SUFFIX.ended}`),
   };
 }
 
@@ -226,6 +228,15 @@ export function readScrollback(id: string): Buffer | undefined {
   }
 }
 
+/** The supervisor's own log; empty when it has none. */
+export function readSupervisorLog(id: string): string {
+  try {
+    return fs.readFileSync(sessionPaths(id).log, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 /** Write-then-rename and owner-only, as writeMeta. Throws; the caller decides. */
 export function writeToolHistory(id: string, saved: ToolHistoryFile): void {
   const file = sessionPaths(id).tools;
@@ -242,10 +253,19 @@ export function readToolHistory(id: string): ToolHistoryFile | undefined {
   }
 }
 
+/** See SUFFIX.ended. Throws; the caller decides. */
+export function markEnded(id: string): void {
+  fs.writeFileSync(sessionPaths(id).ended, "", { mode: OWNER_ONLY });
+}
+
+export function wasEnded(id: string): boolean {
+  return fs.existsSync(sessionPaths(id).ended);
+}
+
 /** Drop every file for a session. Called once its record is safely in memory. */
 export function forget(id: string): void {
   const p = sessionPaths(id);
-  for (const file of [p.meta, p.exit, p.scrollback, p.sock, p.log, p.tools, `${p.tools}.tmp`]) {
+  for (const file of [p.meta, p.exit, p.scrollback, p.sock, p.log, p.tools, `${p.tools}.tmp`, p.ended]) {
     try {
       fs.unlinkSync(file);
     } catch {

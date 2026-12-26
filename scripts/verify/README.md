@@ -3394,6 +3394,9 @@ read. For the exit cases the daemon is also SIGSTOPped, so the exit is waiting
 for it when it attaches. The history row is checked against a stand-in store with
 a slow insert.
 
+Since DRY-127 a failed spawn also stops the hook's own processes, so the failed
+spawn case starts its hook where the stop cannot trace it (`--stub-escape`).
+
 ### Making sure this one still discriminates
 
 `DAEMON_ROOT` against the unpatched daemon (`3ff0daa`): **28 passed, 22 failed**.
@@ -3410,6 +3413,60 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 | a gate is left up for a hook that has gone | 2 |
 | `sessionstart` does not wait | 4 |
 | the agent id is not written behind the row's insert | 1 |
+
+## confirmed-stop.mts (DRY-127)
+
+A spawn that times out leaves no process behind, a daemon restarted while a
+supervisor is still starting adopts it, an orphaned agent that ignores hang-up
+is stopped at boot, and another daemon's sessions are left alone even when they
+carry the dead session's `DRYDOCK_SESSION_ID`. A supervisor lost while the
+daemon is up is stopped before the ending is announced, and announced once,
+through kills, shutdowns and stops that cannot be confirmed. Starts its own
+daemons on :4730 (`PORT` overrides) and the port after it, and a stub tracker on
+the one after that. Linux only, no CLI, real tracker or browser. Run it when
+touching `daemon/src/supervisor/stop.ts`, `SupervisorLink.start` or `recover`,
+or `SessionManager.reconcile`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/confirmed-stop.mts)
+```
+
+**87 passed**, in about a minute and a half.
+
+The code under test signals processes. While changing it, run the harness in a
+container, where `/proc` holds only what the harness started:
+
+```sh
+root=$(git rev-parse --show-toplevel)
+node=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+docker run --rm --init --network none --user "$(id -u):$(id -g)" \
+  -v "${node}:${node}:ro" -v "${root}:${root}:ro" -w "${root}/daemon" \
+  -e PATH="${node}/bin:/usr/bin:/bin" ubuntu:24.04 \
+  node --import tsx ../scripts/verify/confirmed-stop.mts
+```
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT` against the unpatched daemon (`2799059`): **33 passed, 46
+failed** (it has no function to call, so section 6 is one failure). Against
+`0e06934`, which stopped nothing under a live daemon: **59 passed, 28 failed**,
+all in sections 7 to 13.
+
+One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
+
+| mutation | fails |
+|---|---|
+| no environment search | 33 |
+| supervisors not asked before environments | 2 |
+| no SIGKILL | 33 |
+| no wait at boot for a starting supervisor | 3 |
+| a supervisor recording elsewhere is not refused | 2 |
+| one that had listened is stopped at boot too | 2 |
+| a failed spawn is not stopped | 3 |
+| no stop under a live daemon | 28 |
+| stops even when there is an exit record | 1 |
+| files removed although the stop was not confirmed | 9 |
+| boot ignores `<id>.ended` | 4 |
 
 ## hook-origin.mts (DRY-131)
 
@@ -3442,4 +3499,3 @@ fifteen for foreign callers.
 
 Against the first cut of this change (`3e18b58`), which took whatever connected
 first and added to a list: **86 passed, 8 failed**.
-

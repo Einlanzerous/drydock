@@ -994,7 +994,7 @@ export class PtySession {
       });
     });
     link.onData((data) => this.onData(data));
-    link.onExit((exitCode) => this.onExit(exitCode));
+    link.onExit((exitCode, keepFiles) => this.onExit(exitCode, keepFiles));
   }
 
   /** Drop the connection WITHOUT killing the agent (daemon shutdown). */
@@ -1124,7 +1124,7 @@ export class PtySession {
     this.broadcast({ type: "data", data });
   }
 
-  private onExit(exitCode: number): void {
+  private onExit(exitCode: number, keepFiles = false): void {
     this.status = "exited";
     this.exitCode = exitCode;
     this.idle = false; // process is gone; "exited" supersedes "your turn"
@@ -1182,7 +1182,9 @@ export class PtySession {
     // boot re-derive an ending it already handled — a second handoff document,
     // a second tracker comment — so the invariant is: an exit record still on
     // disk at boot means, and only means, that nobody was home when it ended.
-    this.forgetFiles();
+    // Kept when processes may remain: they are what boot needs to find them,
+    // and `<id>.ended` stops it announcing this again (DRY-127).
+    if (!keepFiles) this.forgetFiles();
   }
 
   /**
