@@ -1,8 +1,8 @@
 // DRY-112: every `claude` is started in a NAMED permission mode.
 //
 // `manual` used to be "pass no flag", which takes whatever the host defaults to.
-// Where that default is `auto`, the hook reports `auto`, the daemon allows the
-// call on the strength of it, and a run labelled manual never asks.
+// Where that default is `auto`, the hook reports `auto`, the daemon raises no
+// gate on the strength of it, and a run labelled manual never asks.
 //
 // The stand-in `claude` below is such a host: it takes its mode from
 // `--permission-mode` (last one wins) and is in `auto` without it. It runs the
@@ -181,6 +181,8 @@ const flags = (argv: string[]): string =>
   argv.flatMap((a, i) => (a === "--permission-mode" ? [argv[i + 1]] : [])).join(",");
 const gated = (r: Ran): boolean => r.state === "waiting" && r.gates === 1;
 const waved = (r: Ran): boolean => r.state === "approved" && r.decidedBy === "mode" && r.gates === 0;
+/** No gate, and no answer either: the CLI decides (DRY-129). */
+const left = (r: Ran): boolean => r.state === "ungated" && r.gates === 0;
 const seen = (r: Ran): string => `${r.state}/${r.decidedBy ?? "-"}, gates=${r.gates}`;
 const warnings = (id: string): string[] =>
   fs.readFileSync(LOG, "utf8").split("\n").filter((l) => l.includes(WARNING) && l.includes(id));
@@ -208,7 +210,8 @@ try {
   for (const mode of ["auto", "bypassPermissions", "dontAsk"]) {
     const r = await run({ permissionMode: mode, autonomous: true });
     quiet.push(r);
-    check(`${mode}: allowed without a gate`, waved(r), seen(r));
+    const bypass = mode === "bypassPermissions";
+    check(`${mode}: ${bypass ? "allowed" : "left to the CLI"} without a gate`, bypass ? waved(r) : left(r), seen(r));
     check(`${mode}: flag sent as is`, flags(r.argv) === mode, flags(r.argv));
   }
   const bash = await run({ permissionMode: "acceptEdits", autonomous: true });
@@ -220,7 +223,7 @@ try {
 
   console.log("3. a reported mode that is not the one started with");
   const moved = await run({ permissionMode: "manual", args: ["--stub-report=auto"] }, 2);
-  check("the hook's mode is still what decides", waved(moved), seen(moved));
+  check("the hook's mode is still what decides", left(moved), seen(moved));
   const lines = warnings(moved.id);
   check("it is logged, once for two calls", lines.length === 1, `${lines.length} line(s)`);
   check(

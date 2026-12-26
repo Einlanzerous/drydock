@@ -1984,7 +1984,7 @@ printf '#!/bin/sh\nexec node --import %s/daemon/node_modules/tsx/dist/loader.mjs
    node --import tsx src/index.ts &)
 (cd shell && VITE_DAEMON_URL=http://127.0.0.1:4389 bunx vite --port 5389 --strictPort &)
 
-(cd daemon && node --import tsx ../scripts/verify/review-mode-prompt.mts)   # 68 checks
+(cd daemon && node --import tsx ../scripts/verify/review-mode-prompt.mts)   # 72 checks
 ```
 
 Three lines of that rig are load-bearing. The harness REFUSES (exit 2) on the first
@@ -2011,6 +2011,29 @@ after an edit under `daemon/src/`. Rounds 0-1 do: the rig daemon is not `--watch
 and a killed daemon leaves its detached supervisors behind (DRY-57). Kill those
 FIRST, filtered on the sessions dir AND the exe as CLAUDE.md describes, and only
 then remove `/tmp/d99`.
+
+## A parent's approved plan counts for its breakdown's tickets (DRY-128)
+
+`parent-plan-prompt.mts` runs the **real** `claude`, headless, so it costs tokens
+and needs a signed-in CLI. No daemon, shell or browser. Run it when rewording
+`PLAN_FIRST` in `daemon/src/agent-prompt.ts`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/parent-plan-prompt.mts)   # 12 checks
+```
+
+The CLI's only MCP server is the harness's own stand-in Switchyard, the host's
+settings and hooks are left out, and it has no Bash, so nothing it does leaves a
+scratch directory. Five cases: a `decision` and a `full` child of an approved
+breakdown build their own part and submit no plan; a parent plan still in review,
+a child the breakdown did not open, and a ticket with no parent each get a plan
+and no code. It reads the call log and the files, never the agent's account.
+
+`PROMPT_FILE=` points it at another tree's `agent-prompt.ts`. Against the text
+before DRY-128 (`git show 2799059:daemon/src/agent-prompt.ts` into a scratch
+file), **4 of 12** fail: both approved children plan again and build nothing. A
+model is not deterministic, so use `RUNS=3` before trusting a reword, and
+`ONLY=1,2` to repeat some cases.
 
 ## Is the daemon suspect? (DRY-48)
 
@@ -2725,7 +2748,7 @@ git checkout HEAD -- shell/src/App.vue
 
 # DRY-99 the prompt follows the ticket's review mode. Eight single mutations, each
 # copied back with `cp` (NOT `git checkout`, which leaves the revert staged) and
-# each measured against the 68 checks. Counts are what a run observed; the shell
+# each measured against the checks (68 then; DRY-128 added 4, which fail none of these). Counts are what a run observed; the shell
 # ones are picked up by Vite immediately, the daemon ones need the rig daemon
 # restarted (rounds 4-5 boot their own from the tree and do not).
 #
@@ -2892,6 +2915,28 @@ the one run that proves the harness discriminates (review).
 **`DAEMON` must point at whatever `proxy-http.mts` forwards to.** Getting that
 wrong makes the harness assert against a different daemon than the browser is
 driving, which looks exactly like a product failure and isn't one.
+
+## Under `auto` and `dontAsk` the CLI decides (DRY-129)
+
+`hands-off.mts`: those two modes get no decision from the hook, their rows do
+not read `approved`, a call `auto` blocks reads `denied`, and a gate the CLI has
+given up on closes without failing the run. It starts its own daemon on :4410.
+Run it when touching the `/hook/*` routes or the hook lists in
+`daemon/src/hooks.ts`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/hands-off.mts)              # 46 passed, 0 failed
+(cd daemon && STUB_ONLY=1 node --import tsx ../scripts/verify/hands-off.mts)  # no real CLI, nothing billed
+```
+
+The second tier makes four short `claude -p` calls. It provokes the classifier
+with an `autoMode.hard_deny` rule of its own against creating `canary*` files,
+so nothing it attempts can do harm. Against 2799059 (`DAEMON_ROOT`): **21
+passed, 25 failed**.
+
+Only the interactive CLI shows the prompt after repeated blocks and the
+two-minute countdown, so those were checked by hand (2.1.345 and 2.1.358); see
+`docs/decisions/dry-129-hands-off-modes.md`.
 
 ## A session's tool calls and model (DRY-110)
 
@@ -3167,6 +3212,32 @@ Broken copies as above. Failures, the same in all five runs except where noted:
 | a supervised run can be answered | 4 |
 | no default reason is given | 3 |
 | a half-sent body is acted on | 12 |
+
+## A `ddstart_` credential is refused (DRY-138)
+
+`start-prefix.mts` asks every route in `server.ts`, and an upgrade on each, with a
+made-up `ddstart_` credential in the header and in the URL: with no token file,
+then with a matching, unexpired `start` record on it. Same rig, database and
+variables as `read-token.mts`; it takes `PORT` and `PORT+1`. About 40 seconds.
+
+```sh
+(cd daemon && PORT=4422 node --import tsx ../scripts/verify/start-prefix.mts)
+```
+
+The full run, as one process, is **5 + 39 × 5 + 1 = 201 passed**. Run side by side with
+`ONLY=`, as for `read-token.mts`, each mode repeats the log check: 5 + 40 × 5 = 205.
+
+### Making sure this one still discriminates
+
+Broken copies as above. Failures:
+
+| broken copy | off | single | off-pg | single-pg | multi-pg |
+|---|---|---|---|---|---|
+| `daemon/` from before DRY-138 (2799059) | 32* | 31 | 32* | 31 | 30 |
+| `start` added to `PREFIXES`, the old `reader.ts` | 3 | 3 | 3 | 3 | 3 |
+| `start` added to `PREFIXES` only | 1 | 1 | 1 | 1 | 1 |
+
+`*` the credential was taken for the owner's and killed the session.
 
 ## Which database errors start the cooldown (DRY-116)
 

@@ -28,8 +28,8 @@ A gate settled this way is recorded `unanswered`: Drydock decided nothing.
 ## Traps
 
 1. **`dontAsk` runs the hook too**, when the CLI is about to refuse. Returning
-   `allow` there, as the PreToolUse route does for hands-off modes, would grant
-   what the user's mode withholds. It returns nothing.
+   `allow` there would grant what the user's mode withholds. It returns nothing,
+   and since DRY-129 so does the PreToolUse route (`dry-129-hands-off-modes.md`).
 2. **The hook must outlast the gate.** A closed connection is read as "the CLI
    gave up", and that clears the gate's timer. So the unattended hook lives a
    day, not the gate's timeout: the CLI counts from the first POST, while a

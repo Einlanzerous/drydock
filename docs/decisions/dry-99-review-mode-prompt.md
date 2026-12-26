@@ -12,8 +12,8 @@ choosing.
 | `review_mode` | the prompt tells the agent to |
 |---|---|
 | `evidence` | the DRY-94 default, with the loop widened (see [below](#the-loop-watches-ci-and-the-hand-back-is-conditional)): implement, PR, watch CI and the reviewer, fix red checks and nits, bounded, hand back green-and-answered (728 chars) |
-| `decision` | plan first and put the decisions it needs to a human, then stop; once the plan is approved, implement and run through as for `evidence` (970 chars) |
-| `full` | as `decision`, and do not merge — ask for sign-off on the merge, then stop (970 chars) |
+| `decision` | plan first and put the decisions it needs to a human, then stop; once the plan is approved, implement and run through as for `evidence`. A parent's approved plan counts for a work-breakdown child ([DRY-128](dry-128-parent-plan.md)) (1088 chars) |
+| `full` | as `decision`, and do not merge — ask for sign-off on the merge, then stop (1088 chars) |
 | `null` | Switchyard's rule for an unset mode — *ask, never assume; unset is not evidence*: say so, and ask which mode applies before changing anything (365 chars) |
 | absent | the host's ordinary prompt, unchanged. A tracker with no such concept is not an unclassified ticket |
 
@@ -124,8 +124,12 @@ describe grows with it: the wait is safe under `auto` / `bypassPermissions` /
 every `gh pr checks` raises a gate that an unattended run will not answer. The fix
 is still the posture, not a bigger number.
 
+Corrected by DRY-129 (`dry-129-hands-off-modes.md`): `auto` can block a call or
+now and then ask, and `dontAsk` refuses `gh pr checks` unless an allow rule covers
+it.
+
 The cost is length: `evidence` is 728 characters (was 485) and `decision`/`full`
-970, in a composer a person reads before pressing return. That is the ceiling;
+970 (1088 since DRY-128), in a composer a person reads before pressing return. That is the ceiling;
 `agent-prompt.ts` says to cut something before adding more.
 
 Like every claim in this file, the loop's *text* is verified and its *effect* is
@@ -192,7 +196,7 @@ arrives half a second after they started typing.
 
 `scripts/verify/review-mode-prompt.mts`, rig in
 [the README](../../scripts/verify/README.md#the-prompt-follows-the-tickets-review-mode-dry-99).
-68 checks, every one on what *arrived* at the PTY (CLAUDE.md trap 3) or on what a
+72 checks, every one on what *arrived* at the PTY (CLAUDE.md trap 3) or on what a
 daemon started a particular way *serves*. It covers both tracker providers (a
 Switchyard-shaped stub, and the fixture). Of the two skew directions, round 4
 measures **new shell, older daemon** by relaying that daemon's real config minus

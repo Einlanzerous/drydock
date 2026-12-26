@@ -325,17 +325,20 @@ no per-repo setup.
 - **In-place approval loop.** A `PreToolUse` gate lights the pane (border turns
   red) and Approve/Deny in the UI pre-empts the CLI's own prompt. Ticket spawns
   default to the **Auto** toggle (DRY-22), starting the agent in hands-off
-  permission mode; the daemon honors hands-off modes (`bypassPermissions` /
-  `auto` / `dontAsk`) by auto-allowing instead of popping a gate that Claude
-  Code would ignore anyway (DRY-5).
+  permission mode, where the daemon raises no gate of its own (DRY-5). Under
+  `bypassPermissions` it answers allow; under `auto` and `dontAsk` it answers
+  nothing, so that Claude Code's classifier or refusal decides (DRY-129).
 - **Autonomous runs (DRY-49).** "Run autonomously" on the ticket panel starts a
   run with no window at all: it gets a card on the rail, the daemon types and
   submits the prompt itself, and it always works in a worktree. It is
   **How much it may do without asking is host policy**
   (`DRYDOCK_AUTONOMOUS_PERMISSION_MODE`), overridable per run from the launch
   panel: `manual` gates every tool through the rail, `acceptEdits` lets file
-  edits pass but still stops for Bash and WebFetch, and `auto` never asks at
-  all. A call matching one of your own `ask` rules is gated in every mode but
+  edits pass but still stops for Bash and WebFetch, `bypassPermissions` runs
+  everything, `auto` leaves each call to Claude Code's classifier and can now and
+  then ask, and `dontAsk` never asks but refuses whatever no allow rule covers
+  (the built-in PR-watching prompts need allow rules for `git` and `gh` there).
+  A call matching one of your own `ask` rules is gated in every mode but
   `dontAsk`. It ships as `manual` — the posture the rail was built for — so loosening
   it stays a decision somebody made rather than one they inherited. An unanswered gate
   waits an hour (not the supervised 300s) and is then explicitly **denied with a
