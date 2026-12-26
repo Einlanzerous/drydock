@@ -309,7 +309,7 @@ let tickets = 200;
 /** An unattended run on a ticket of its own, so its ending has somewhere to go. */
 async function run(): Promise<Session & { ticket: string }> {
   const ticket = `DRY-${++tickets}`;
-  const res = await request(PORT, { ticket, autonomous: true });
+  const res = await request(PORT, { ticket, autonomous: true, acceptGates: true });
   if (res.status !== 201) throw new Error(`spawn answered ${res.status}: ${res.body.error}`);
   const s = { ...(await arrived()), ticket };
   sessionOf.set(ticket, s);
