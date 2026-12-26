@@ -8,8 +8,8 @@
 // address, with the headers sent and the body held back, so an answer at all
 // proves the body was not waited for.
 //
-// RIG — nothing to start by hand; Linux, docker (node:22) for the container
-// checks, which SKIP without it:
+// RIG — nothing to start by hand; Linux, docker (node:22, alpine) for the
+// container checks, which SKIP without it:
 //   (cd daemon && node --import tsx ../scripts/verify/hook-origin.mts)
 // Daemons on :4440 (PORT). It binds docker0, the LAN address and, with sign-in
 // on only, every address. About a minute, most of it watching the default ping.
@@ -26,6 +26,7 @@ import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -70,14 +71,16 @@ const ipv4 = (name: RegExp): string | undefined =>
     .find((a) => a.family === "IPv4" && !a.internal)?.address;
 const LAN = ipv4(/^(en|eth|wl)/);
 const BRIDGE = ipv4(/^docker0$/);
-const docker = (() => {
+const image = (name: string): boolean => {
   try {
-    execFileSync("docker", ["image", "inspect", "node:22"], { stdio: "ignore" });
+    execFileSync("docker", ["image", "inspect", name], { stdio: "ignore" });
     return true;
   } catch {
     return false;
   }
-})();
+};
+const docker = image("node:22");
+const alpine = image("alpine:latest");
 
 // --- rig ---------------------------------------------------------------------
 
@@ -422,6 +425,127 @@ async function rule(): Promise<void> {
   }
 }
 
+// --- a daemon bound to one address, in a network of its own --------------------
+
+/**
+ * Runs beside `local-peer.ts` in a container, so that addresses can be added and
+ * taken away. Bound to the second address of a subnet, so what a process there
+ * arrives from is the first: measured, not the bound one.
+ */
+const PEER = `
+import net from "node:net";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { createInterface } from "node:readline";
+const cjs = createRequire("/x/")("node:net");
+const real = cjs.createServer;
+let mode = "quiet";
+let measurements = 0;
+const strangers = [];
+cjs.createServer = (...args) => {
+  const server = real(...args);
+  measurements++;
+  if (mode === "fail") {
+    server.listen = () => (process.nextTick(() => server.emit("error", new Error("no"))), server);
+  } else if (mode !== "quiet") {
+    // Ahead of the daemon's own dial, which is what the race needs.
+    server.prependOnceListener("listening", () => {
+      const socket = new net.Socket();
+      socket.on("error", () => {});
+      socket.connect({ host: "10.99.0.2", port: server.address().port, localAddress: mode.split(":")[0] }, () => {
+        const says = mode.split(":")[1];
+        if (says === "guess") socket.write(Buffer.alloc(16, 7));
+        if (says === "flood") socket.write(Buffer.alloc(1 << 20));
+      });
+      strangers.push(socket);
+    });
+  }
+  return server;
+};
+syncBuiltinESMExports();
+const { thisMachine } = await import("/x/local-peer.ts");
+let is;
+for await (const line of createInterface({ input: process.stdin })) {
+  const [what, ...args] = line.split(" ");
+  let answer = "ok";
+  if (what === "mode") mode = args[0];
+  if (what === "bind") is = await thisMachine("10.99.0.2");
+  if (what === "ask") answer = (await Promise.all(args.map((a) => is(a)))).join(",");
+  if (what === "count") answer = String(measurements);
+  console.log(answer);
+}
+`;
+
+async function ownNetwork(): Promise<void> {
+  console.log("\n=== bound to one address, others calling and the address changing ===");
+  const module = path.join(ROOT, "daemon/src/local-peer.ts");
+  // Docker makes a directory, owned by root, where a mounted file is missing.
+  if (!fs.existsSync(module)) {
+    check("strangers and a changing address", false, "no daemon/src/local-peer.ts");
+    return;
+  }
+  const holder = `drydock-hook-origin-${process.pid}`;
+  const run = (args: string[]): string => execFileSync("docker", args, { encoding: "utf8", stdio: "pipe" });
+  const ip = (commands: string): string => run(["exec", holder, "sh", "-ec", commands]);
+  run(["run", "-d", "--rm", "--name", holder, "--network", "none", "--cap-add", "NET_ADMIN", "alpine:latest", "sleep", "120"]);
+  let peer: ChildProcess | undefined;
+  try {
+    ip("for a in 10.99.0.1 10.99.0.2 10.98.0.5 10.98.0.6 10.98.0.7; do ip addr add $a/24 dev lo; done");
+    peer = spawn("docker", ["run", "--rm", "-i", "--network", `container:${holder}`,
+      "-v", `${module}:/x/local-peer.ts:ro`,
+      "node:22", "node", "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", PEER],
+      { stdio: ["pipe", "pipe", "inherit"] });
+    // A helper that died answers "gone" below; its pipe must not end the run.
+    peer.stdin!.on("error", () => {});
+    const answers = createInterface({ input: peer.stdout! })[Symbol.asyncIterator]();
+    const say = async (line: string): Promise<string> => {
+      peer!.stdin!.write(`${line}\n`);
+      return (await answers.next()).value ?? "gone";
+    };
+
+    // A stranger each, so that one trusted cannot pass for another.
+    const strangers = [["10.98.0.5", "silent"], ["10.98.0.6", "guess"], ["10.98.0.7", "flood"]];
+    for (const [from, says] of strangers) {
+      await say(`mode ${from}:${says}`);
+      await say("bind");
+      // Twice: once measuring at the start, once again for the refusal.
+      const got = await say(`ask ${from}`);
+      check(`a stranger that connects first (${says}) is not trusted`, got === "false", got);
+      const own = await say("ask 10.99.0.1 10.99.0.2");
+      check(`  and what this machine arrives from still is`, own === "true,true", own);
+    }
+
+    await say("mode fail");
+    await sleep(1_100);
+    const kept = await say("ask 10.99.0.1 10.98.0.5");
+    check("a measurement that fails keeps the last one and lets nobody new in", kept === "true,false", kept);
+
+    await say("mode quiet");
+    await sleep(1_100);
+    const before = Number(await say("count"));
+    const burst = await say(`ask ${Array(40).fill("10.98.0.5").join(" ")}`);
+    const taken = Number(await say("count")) - before;
+    check("forty refused callers at once share one measurement", taken === 1 && !burst.includes("true"), `${taken}`);
+
+    // The slot has just been used, and now the address changes.
+    ip("ip addr del 10.99.0.2/24 dev lo; ip addr del 10.99.0.1/24 dev lo; " +
+      "ip addr add 10.99.0.3/24 dev lo; ip addr add 10.99.0.2/24 dev lo");
+    const fresh = await say("ask 10.99.0.3");
+    check("a hook from the new address, straight after the change, is taken", fresh === "true", fresh);
+
+    ip("ip addr del 10.99.0.2/24 dev lo; ip addr del 10.99.0.3/24 dev lo; " +
+      "ip addr add 10.99.0.4/24 dev lo; ip addr add 10.99.0.2/24 dev lo");
+    await sleep(1_100);
+    // Asked first, so that nothing else has prompted a new measurement.
+    const old = await say("ask 10.99.0.3");
+    check("an address that is no longer ours stops being trusted", old === "false", old);
+    const now = await say("ask 10.99.0.4");
+    check("  and the one that replaced it is", now === "true", now);
+  } finally {
+    peer?.stdin?.end();
+    run(["rm", "-f", holder]);
+  }
+}
+
 // --- run ------------------------------------------------------------------------
 
 try {
@@ -431,6 +555,9 @@ try {
 
   await rule();
   await fastPings();
+
+  if (docker && alpine) await ownNetwork();
+  else skip("strangers and a changing address", "no docker, node:22 or alpine");
 
   console.log("\n=== a real hook, by bind address ===");
   for (const auth of [false, true]) {

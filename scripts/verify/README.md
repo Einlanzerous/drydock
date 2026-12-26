@@ -3417,6 +3417,8 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 For each way of binding, a real hook command out of the daemon's settings file
 raises a gate and hears the answer. From a container, and from this machine's LAN
 address against `0.0.0.0`, all six routes are refused with the body held back.
+In a container's own network, `local-peer.ts` is bound to one address while
+others connect to its measuring port first and the machine's address changes.
 Run it when touching `daemon/src/local-peer.ts`, a `/hook/*` route, the
 `DRYDOCK_DAEMON_URL` an agent is given, or either WebSocket server.
 
@@ -3426,14 +3428,18 @@ Run it when touching `daemon/src/local-peer.ts`, a `/hook/*` route, the
 
 Daemons on :4440-4448 (`PORT`), about a minute, Linux only. It briefly binds
 `docker0`, the LAN address and, with sign-in on, every address. The container
-checks want docker and `node:22`. `DRY131_DATABASE_URL` (a throwaway Postgres)
+checks want docker, `node:22` and `alpine`. `DRY131_DATABASE_URL` (a throwaway Postgres)
 adds the round trip on that backend, `multi` included.
 
-**83 passed**, with the database.
+**94 passed**, with the database.
 
 ### Making sure this one still discriminates
 
-`DAEMON_ROOT` against the unpatched daemon (`2799059`): **51 passed, 20 failed**.
-The rule's own checks collapse into one failure there, so the total is smaller.
-The 20 are that one, four for the ping and fifteen for foreign callers.
+`DAEMON_ROOT` against the unpatched daemon (`24a51a3`): **51 passed, 21 failed**.
+The rule's own checks and the container-network ones collapse into a failure each
+there, so the total is smaller. The 21 are those two, four for the ping and
+fifteen for foreign callers.
+
+Against the first cut of this change (`3e18b58`), which took whatever connected
+first and added to a list: **86 passed, 8 failed**.
 
