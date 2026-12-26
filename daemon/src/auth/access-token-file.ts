@@ -14,11 +14,19 @@ import * as path from "node:path";
  * record holds a single audience, so no token ever does both.
  *
  * A new kind needs its prefix reserved a release early. A daemon with auth off
- * treats any credential it does not recognise as the owner.
+ * treats any credential it does not recognise as the owner. See RESERVED_PREFIXES.
  */
 export const PREFIXES = { read: "ddread_", answer: "ddanswer_" } as const;
 export type Audience = keyof typeof PREFIXES;
 export const AUDIENCES = Object.keys(PREFIXES) as Audience[];
+
+/**
+ * Prefixes of kinds this build cannot issue and never honours, so that it
+ * refuses one: `ddstart_` is DRY-111's token for starting a ticket's run
+ * (DRY-138). Kept apart from PREFIXES, so a record on file for one is inert. A
+ * build that can issue the kind moves it there.
+ */
+const RESERVED_PREFIXES = ["ddstart_"] as const;
 
 export const NAME_PATTERN = /^[a-z0-9-]{1,32}$/;
 
@@ -52,7 +60,7 @@ export function newToken(audience: Audience): string {
 
 /** Does this text carry an access token of any kind, wherever in it that sits? */
 export function mentionsAccessToken(text: string): boolean {
-  return AUDIENCES.some((audience) => text.includes(PREFIXES[audience]));
+  return [...Object.values(PREFIXES), ...RESERVED_PREFIXES].some((p) => text.includes(p));
 }
 
 export function expired(record: AccessTokenRecord, now = Date.now()): boolean {

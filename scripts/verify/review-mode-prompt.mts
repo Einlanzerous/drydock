@@ -240,6 +240,19 @@ console.log("\n   …and the policy each one carries");
   // prompt), so ITS built-in loop is checked in round 5, on a daemon with nothing set.
   loopChecks("decision", perMode.decision, "Handbackonlywheneverycheckisgreenandeverycommentanswered");
   loopChecks("full", perMode.full, "onceitisgreenandanswered");
+  // DRY-128. What an agent does with these is `parent-plan-prompt.mts`'s job; here
+  // only that the served text still says both halves.
+  for (const [label, x] of [["decision", d], ["full", f]]) {
+    check(
+      `${label}: a parent's approved plan counts for a ticket its breakdown opened`,
+      x.includes("Ifithasnone,anapprovedparentplanwhosework_breakdownliststhisticketcounts") &&
+        x.includes("buildonlythisticket'spart"),
+    );
+    check(
+      `${label}: with none approved it still plans, then stops`,
+      x.includes("Ifnoneisapproved,writeone") && x.includes("thenstopandhandback—writenocodeuntilitisapproved"),
+    );
+  }
 }
 
 // --- 2. a mode that changed after the sidebar cached the list -----------------
