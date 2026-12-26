@@ -27,6 +27,8 @@ import type { ClientMessage, EventMessage, SessionVisibility } from "./protocol.
 import { AccessTokens } from "./auth/access-tokens.js";
 import { Auth, BadRequest, NotSupported, type Identity } from "./auth/index.js";
 import { Readers } from "./reader.js";
+import { thisMachine } from "./local-peer.js";
+import { keepAlive } from "./ws-ping.js";
 import { createTracker, trackerInfo } from "./tracker/index.js";
 import { ticketContext } from "./tracker/context.js";
 import { TicketListCache, ticketQueryKey } from "./tracker/cache.js";
@@ -503,6 +505,9 @@ async function readJsonCapped(
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+// Settled before the first request, so that no hook waits on it (DRY-131).
+const isThisMachine = await thisMachine(CONFIG.host);
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
@@ -518,6 +523,19 @@ const server = http.createServer(async (req, res) => {
     let who: Identity | undefined;
 
     if (req.method === "OPTIONS") return send(res, 204, {});
+
+    // Hooks come from agents this daemon started, so from this machine (DRY-131).
+    // Refused here, before the body is read and whatever key it carries.
+    const forAPerson = !pathname.startsWith("/hook/");
+    const from = req.socket.remoteAddress;
+    if (!forAPerson && !(await isThisMachine(from))) {
+      log.warn("hook rejected — not from this machine", {
+        from,
+        path: url.pathname,
+      });
+      res.setHeader("Connection", "close"); // nor is the body waited for
+      return send(res, 403, { error: "hooks are only taken from this machine" });
+    }
 
     // --- Liveness (DRY-48) ---------------------------------------------------
     // Both unauthenticated, like the /healthz this replaces: whatever is asking
@@ -652,7 +670,7 @@ const server = http.createServer(async (req, res) => {
     // Everything past here needs to know who is asking. `/hook/*` is the one
     // exception and authenticates differently (per-session key, see below), so
     // it is routed around this rather than through it.
-    if (!pathname.startsWith("/hook/")) {
+    if (forAPerson) {
       const gate = await identify(req, res, {
         // The stream token is accepted for the SSE route ALONE, and only from
         // the query string, because `EventSource` cannot send a header. See
@@ -1908,6 +1926,7 @@ const server = http.createServer(async (req, res) => {
 
 // --- WebSocket attach ---
 const wss = new WebSocketServer({ noServer: true });
+keepAlive(wss, CONFIG.wsPingMs);
 
 server.on("upgrade", (req, socket, head) => {
   // Async since DRY-27 — deciding who is attaching can mean a round trip to the

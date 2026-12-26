@@ -3339,3 +3339,30 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 | a gate is left up for a hook that has gone | 2 |
 | `sessionstart` does not wait | 4 |
 | the agent id is not written behind the row's insert | 1 |
+
+## hook-origin.mts (DRY-131)
+
+`/hook/*` is answered for this machine only, and terminal sockets are pinged.
+For each way of binding, a real hook command out of the daemon's settings file
+raises a gate and hears the answer. From a container, and from this machine's LAN
+address against `0.0.0.0`, all six routes are refused with the body held back.
+Run it when touching `daemon/src/local-peer.ts`, a `/hook/*` route, the
+`DRYDOCK_DAEMON_URL` an agent is given, or either WebSocket server.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/hook-origin.mts)
+```
+
+Daemons on :4440-4448 (`PORT`), about a minute, Linux only. It briefly binds
+`docker0`, the LAN address and, with sign-in on, every address. The container
+checks want docker and `node:22`. `DRY131_DATABASE_URL` (a throwaway Postgres)
+adds the round trip on that backend, `multi` included.
+
+**83 passed**, with the database.
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT` against the unpatched daemon (`2799059`): **51 passed, 20 failed**.
+The rule's own checks collapse into one failure there, so the total is smaller.
+The 20 are that one, four for the ping and fifteen for foreign callers.
+

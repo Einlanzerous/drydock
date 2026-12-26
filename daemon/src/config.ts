@@ -307,6 +307,12 @@ export const CONFIG = {
   port: PORT,
 
   /**
+   * How often each terminal WebSocket is pinged, so that an idle one is not
+   * closed as silent on the way (DRY-131). Under the 30 s the ticket asks for.
+   */
+  wsPingMs: msOrOff(process.env.DRYDOCK_WS_PING_MS, 25 * 1000),
+
+  /**
    * Who may talk to this daemon (DRY-27). See AuthMode above for the three
    * postures and why the third takes two knobs to reach.
    */

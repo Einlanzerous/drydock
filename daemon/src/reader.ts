@@ -18,11 +18,13 @@ import type { AccessTokens, Reader, TokenHolder } from "./auth/access-tokens.js"
 import { RefusalLog } from "./auth/refusal-log.js";
 import { bearerFrom } from "./auth/tokens.js";
 import { Backlog } from "./backlog.js";
+import { CONFIG } from "./config.js";
 import { describe, log } from "./log.js";
 import type { SessionManager } from "./manager.js";
 import type { EventMessage, ReaderSessionInfo } from "./protocol.js";
 import type { PtySession } from "./session.js";
 import { transcriptBody } from "./transcript-body.js";
+import { keepAlive } from "./ws-ping.js";
 
 /** Close code for a token that was revoked or ran out while it was connected. */
 const CLOSE_TOKEN_DEAD = 4401;
@@ -106,6 +108,7 @@ export class Readers {
     private readonly send: Send,
     private readonly refuseUpgrade: RefuseUpgrade,
   ) {
+    keepAlive(this.wss, CONFIG.wsPingMs);
     this.answers = new Answers(manager, tokens, this.refusals, send, BAD_TOKEN);
     // Listening makes answering our job; see the same handler in server.ts.
     this.wss.on("wsClientError", (err, socket) => {
