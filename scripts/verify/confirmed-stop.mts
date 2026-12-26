@@ -5,11 +5,13 @@
 // `listen` for as long as a flag file exists. The agent is a stand-in `claude`
 // that ignores hang-up and terminate and starts three processes of its own: a
 // plain child, one in its own session, and one with an empty environment.
+// Endings are read where they arrive, at a stand-in Switchyard, which notes
+// what was still running when each one did.
 //
 // RIG — nothing to start by hand, Linux only, no real CLI or tracker:
 //   (cd daemon && node --import tsx ../scripts/verify/confirmed-stop.mts)
-// Daemon on :4730 (PORT), a second one on the port after it. About half a
-// minute. The code under test signals processes, so while changing it run this
+// Daemon on :4730 (PORT), a second one and the stub tracker on the two ports
+// after it. About a minute. The code under test signals processes, so while changing it run this
 // where /proc holds nothing else; the README has the container command.
 //
 // HOW TO MAKE IT FAIL (CLAUDE.md trap 5): DAEMON_ROOT=<an unpatched checkout>.
@@ -17,9 +19,10 @@
 import { type ChildProcess, spawn as spawnChild } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Detail, SessionsResponse, SpawnResponse } from "./api.mjs";
+import type { Detail, SessionInfo, SessionsResponse, SpawnResponse } from "./api.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.env.DAEMON_ROOT ?? path.join(HERE, "../.."));
@@ -52,18 +55,46 @@ const SESSIONS = `${VERIFY}/sessions/`;
 const OTHER = `${VERIFY}/other-sessions/`;
 const HOLD = `${VERIFY}/hold`;
 const RAN = `${VERIFY}/ran/`;
-for (const dir of ["bin", "tmp", "cwd", "ran"]) fs.mkdirSync(`${VERIFY}/${dir}`);
+const RUNS = `${VERIFY}/runs`;
+/** While it exists the daemon cannot signal anything, so no stop is confirmed. */
+const NOKILL = `${VERIFY}/nokill`;
+for (const dir of ["bin", "tmp", "cwd", "ran", "runs"]) fs.mkdirSync(`${VERIFY}/${dir}`);
 
 fs.writeFileSync(
   `${VERIFY}/hold.mjs`,
   `import fs from "node:fs";
 import net from "node:net";
+import path from "node:path";
 if (process.argv[1]?.includes("supervisor/main")) {
-  const { listen } = net.Server.prototype;
+  const { listen, emit } = net.Server.prototype;
+  const clients = new Set();
+  let server;
   net.Server.prototype.listen = function (...args) {
+    server = this;
     const go = () => fs.existsSync(${JSON.stringify(HOLD)}) ? setTimeout(go, 20) : listen.apply(this, args);
     go();
     return this;
+  };
+  net.Server.prototype.emit = function (name, ...args) {
+    if (name === "connection") clients.add(args[0]);
+    return emit.call(this, name, ...args);
+  };
+  // Alive, holding its PTY, and nobody can reach it.
+  const deaf = ${JSON.stringify(VERIFY)} + "/deaf-" + path.basename(process.argv.at(-1), ".json");
+  const watch = setInterval(() => {
+    if (!fs.existsSync(deaf)) return;
+    clearInterval(watch);
+    server.close();
+    for (const socket of clients) socket.destroy();
+  }, 20);
+  watch.unref();
+} else {
+  const kill = process.kill.bind(process);
+  process.kill = (pid, signal) => {
+    if ((signal === "SIGTERM" || signal === "SIGKILL") && fs.existsSync(${JSON.stringify(NOKILL)})) {
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    }
+    return kill(pid, signal);
   };
 }
 `,
@@ -202,11 +233,11 @@ async function arrived(dir = SESSIONS): Promise<Session> {
   return { id, dir, supervisor, agent, child, detached, bare };
 }
 
-async function request(port = PORT): Promise<{ status: number; body: SpawnResponse & { error?: string } }> {
+async function request(port = PORT, extra: Record<string, unknown> = {}): Promise<{ status: number; body: SpawnResponse & { error?: string } }> {
   const res = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ command: "claude", cwd: `${VERIFY}/cwd`, worktree: false }),
+    body: JSON.stringify({ command: "claude", cwd: `${VERIFY}/cwd`, worktree: false, ...extra }),
   });
   return { status: res.status, body: (await res.json()) as SpawnResponse & { error?: string } };
 }
@@ -240,6 +271,71 @@ function untouched(name: string, s: Session, parts: readonly (typeof PARTS)[numb
 function reap(s: Session): void {
   for (const p of PARTS) if (s[p] && alive(s[p])) process.kill(s[p], "SIGKILL");
 }
+
+// --- what was announced ------------------------------------------------------
+
+interface Heard {
+  ticket: string;
+  what: "comment" | "done";
+  /** Of that ticket's session, when this arrived. */
+  running: string[];
+}
+const heard: Heard[] = [];
+const sessionOf = new Map<string, Session>();
+
+const stub = http.createServer((req, res) => {
+  let raw = "";
+  req.on("data", (c) => (raw += c));
+  req.on("end", () => {
+    const [, ticket, what] = /^\/v1\/tickets\/([^/]+)\/?(\w*)$/.exec(req.url ?? "") ?? [];
+    const session = sessionOf.get(ticket);
+    const done = what === "presence" && (JSON.parse(raw) as { state: string }).state === "done";
+    if (session && req.method === "POST" && (what === "comments" || done)) {
+      heard.push({ ticket, what: done ? "done" : "comment", running: running(session) });
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ items: [] }));
+  });
+});
+
+const tracker = {
+  DRYDOCK_TRACKER: "switchyard",
+  DRYDOCK_SWITCHYARD_URL: `http://127.0.0.1:${PORT + 2}`,
+  DRYDOCK_SWITCHYARD_TOKEN: "stub",
+};
+
+let tickets = 200;
+
+/** An unattended run on a ticket of its own, so its ending has somewhere to go. */
+async function run(): Promise<Session & { ticket: string }> {
+  const ticket = `DRY-${++tickets}`;
+  const res = await request(PORT, { ticket, autonomous: true });
+  if (res.status !== 201) throw new Error(`spawn answered ${res.status}: ${res.body.error}`);
+  const s = { ...(await arrived()), ticket };
+  sessionOf.set(ticket, s);
+  return s;
+}
+
+const info = async (id: string): Promise<SessionInfo | undefined> =>
+  ((await (await fetch(`http://127.0.0.1:${PORT}/api/sessions`)).json()) as SessionsResponse).sessions.find((s) => s.id === id);
+
+/** Waits for the daemon to call it over, and says what was running just then. */
+async function ending(s: Session): Promise<{ info?: SessionInfo; running: string[] }> {
+  let found: SessionInfo | undefined;
+  await until(async () => (found = await info(s.id))?.status === "exited", 15_000);
+  return { info: found, running: running(s) };
+}
+
+const count = (ticket: string, what: Heard["what"]): number =>
+  heard.filter((h) => h.ticket === ticket && h.what === what).length;
+const handoffs = (ticket: string): number =>
+  fs.readdirSync(RUNS).filter((f) => f.startsWith(`${ticket}-`)).length;
+const counts = (ticket: string): string =>
+  `${handoffs(ticket)} handoff, ${count(ticket, "comment")} comment, ${count(ticket, "done")} done`;
+const announced = (name: string, ticket: string, comments = 1): void =>
+  check(`${name}: announced exactly once`,
+    handoffs(ticket) === 1 && count(ticket, "comment") === comments && count(ticket, "done") === 1, counts(ticket));
+const heardTooSoon = (ticket: string): string[] => heard.filter((h) => h.ticket === ticket).flatMap((h) => h.running);
 
 // --- the checks -------------------------------------------------------------
 
@@ -359,11 +455,106 @@ try {
     reap(mine);
   }
   reap(bystander);
+
+  console.log("\n7. the supervisor is killed while the daemon is up");
+  await new Promise<void>((resolve) => stub.listen(PORT + 2, "127.0.0.1", resolve));
+  daemon = await launch({ env: tracker });
+  const killed = await run();
+  process.kill(killed.supervisor, "SIGKILL");
+  const over = await ending(killed);
+  check("ended as failed", over.info?.status === "exited" && over.info.exitCode === -1);
+  check("nothing of it running when it was called over", over.running.length === 0, over.running.join(" "));
+  await until(() => count(killed.ticket, "comment") > 0 && count(killed.ticket, "done") > 0);
+  await sleep(500);
+  announced("killed", killed.ticket);
+  check("nothing of it running when the tracker heard", heardTooSoon(killed.ticket).length === 0, heardTooSoon(killed.ticket).join(" "));
+  allGone("killed under a live daemon", killed);
+  reap(killed);
+
+  console.log("\n8. the same with an exit record: it ended by itself");
+  const ended = await run();
+  fs.writeFileSync(`${SESSIONS}${ended.id}.exit.json`, JSON.stringify({ protocol: 1, exitCode: 0, endedAt: Date.now() }));
+  process.kill(ended.supervisor, "SIGKILL");
+  const quiet = await ending(ended);
+  check("ended with the recorded code", quiet.info?.exitCode === 0, String(quiet.info?.exitCode));
+  await sleep(3000);
+  untouched("what it left behind", ended, ["agent", "child", "detached", "bare"]);
+  check("its index files are gone", filesOf(ended).length === 0, filesOf(ended).join(" "));
+  reap(ended);
+
+  console.log("\n9. a kill request while it is being stopped");
+  const pressed = await run();
+  process.kill(pressed.supervisor, "SIGKILL");
+  await sleep(700);
+  check("still listed as running meanwhile", (await info(pressed.id))?.status === "running");
+  await fetch(`http://127.0.0.1:${PORT}/api/sessions/${pressed.id}/kill`, { method: "POST" });
+  await until(() => count(pressed.ticket, "done") > 0, 15_000);
+  await sleep(1000);
+  // A run somebody stopped gets no comment.
+  announced("stopped by hand", pressed.ticket, 0);
+  check("nothing of it running when the tracker heard", heardTooSoon(pressed.ticket).length === 0, heardTooSoon(pressed.ticket).join(" "));
+  allGone("stopped by hand", pressed);
+  reap(pressed);
+
+  console.log("\n10. the daemon is shut down while it is being stopped");
+  const cut = await run();
+  process.kill(cut.supervisor, "SIGKILL");
+  await sleep(700);
+  await stop(daemon);
+  check("nothing announced, index kept", handoffs(cut.ticket) === 0 && count(cut.ticket, "done") === 0 && filesOf(cut).includes("json"), counts(cut.ticket));
+  daemon = await launch({ env: tracker });
+  await sleep(500);
+  check("the next boot says nothing either", handoffs(cut.ticket) === 0 && heard.every((h) => h.ticket !== cut.ticket), counts(cut.ticket));
+  allGone("finished at boot", cut);
+  reap(cut);
+
+  for (const deaf of [false, true]) {
+    console.log(deaf
+      ? "\n12. running but unreachable, and it cannot be stopped"
+      : "\n11. it cannot be stopped");
+    const s = await run();
+    fs.writeFileSync(NOKILL, "");
+    if (deaf) fs.writeFileSync(`${VERIFY}/deaf-${s.id}`, "");
+    else process.kill(s.supervisor, "SIGKILL");
+    const failed = await ending(s);
+    check("ended as failed all the same", failed.info?.status === "exited" && failed.info.exitCode === -1);
+    await until(() => count(s.ticket, "done") > 0 && count(s.ticket, "comment") > 0);
+    announced("unstopped", s.ticket);
+    check("index files kept", filesOf(s).includes("json"), filesOf(s).join(" "));
+    check("the pid is logged", new RegExp(`could not be confirmed stopped.*pid [0-9, ]*${s.agent}`).test(fs.readFileSync(logs.get(daemon)!, "utf8")));
+    await stop(daemon);
+    daemon = await launch({ env: tracker });
+    await sleep(500);
+    check("a boot that cannot stop it either keeps the files", filesOf(s).includes("json") && alive(s.agent), filesOf(s).join(" "));
+    check("and does not adopt it", !(await listed()).includes(s.id));
+    await stop(daemon);
+    fs.rmSync(NOKILL);
+    daemon = await launch({ env: tracker });
+    await sleep(1500);
+    allGone("the next boot that can", s);
+    announced("after two boots", s.ticket);
+    reap(s);
+  }
+
+  console.log("\n13. running but unreachable while the daemon is up");
+  const mute = await run();
+  fs.writeFileSync(`${VERIFY}/deaf-${mute.id}`, "");
+  const dropped = await ending(mute);
+  check("ended as failed", dropped.info?.status === "exited" && dropped.info.exitCode === -1);
+  check("nothing of it running when it was called over", dropped.running.length === 0, dropped.running.join(" "));
+  await until(() => count(mute.ticket, "comment") > 0 && count(mute.ticket, "done") > 0);
+  announced("unreachable", mute.ticket);
+  allGone("unreachable under a live daemon", mute);
+  reap(mute);
+  await stop(daemon);
 } catch (err) {
   console.error(err);
   failures++;
 } finally {
   if (fs.existsSync(HOLD)) fs.rmSync(HOLD);
+  if (fs.existsSync(NOKILL)) fs.rmSync(NOKILL);
+  stub.closeAllConnections();
+  stub.close();
   for (const daemon of daemons) await stop(daemon, "SIGKILL");
   for (const pid of supervisors()) process.kill(pid, "SIGKILL");
   for (const pid of started) {

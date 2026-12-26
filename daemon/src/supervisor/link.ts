@@ -16,7 +16,7 @@ import * as net from "node:net";
 import { fileURLToPath } from "node:url";
 import { CONFIG } from "../config.js";
 import { log } from "../log.js";
-import { forget, probeSocket, readExitRecord, sessionPaths, writeMeta } from "../sessions-dir.js";
+import { forget, markEnded, probeSocket, readExitRecord, sessionPaths, writeMeta } from "../sessions-dir.js";
 import { confirmedStop } from "./stop.js";
 import {
   FrameReader,
@@ -37,6 +37,9 @@ const HANDSHAKE_MS = 5_000;
 /** Reconnect budget for a socket that dropped while the supervisor still lives. */
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY_MS = 200;
+
+/** `keepFiles`: something of the session may still run, so boot must find it. */
+type ExitHandler = (exitCode: number, keepFiles?: boolean) => void;
 
 export class ProtocolMismatch extends Error {}
 
@@ -64,8 +67,8 @@ export class SupervisorLink {
    * frames after an adopt aren't the ones that go missing.
    */
   private pendingData: string[] = [];
-  private exitCb?: (exitCode: number) => void;
-  private pendingExit?: number;
+  private exitCb?: ExitHandler;
+  private pendingExit?: Parameters<ExitHandler>;
   private reattachCb: (replay: Buffer) => void = () => {};
 
   private ready!: { resolve: () => void; reject: (err: Error) => void };
@@ -79,7 +82,7 @@ export class SupervisorLink {
    * of the intended five tries. Only a completed handshake clears this.
    */
   private recoverAttempts = 0;
-  /** Set once an Exit frame arrives, so a close afterwards is expected. */
+  /** Set once the ending is known or being settled, so a later close is expected. */
   private ended = false;
   private disposed = false;
 
@@ -104,12 +107,12 @@ export class SupervisorLink {
     for (const chunk of buffered) cb(chunk);
   }
 
-  onExit(cb: (exitCode: number) => void): void {
+  onExit(cb: ExitHandler): void {
     this.exitCb = cb;
-    if (this.pendingExit !== undefined) {
-      const code = this.pendingExit;
+    if (this.pendingExit) {
+      const exit = this.pendingExit;
       this.pendingExit = undefined;
-      cb(code);
+      cb(...exit);
     }
   }
 
@@ -228,13 +231,17 @@ export class SupervisorLink {
       case Frame.Exit: {
         this.ended = true;
         const code = decodeJson<{ exitCode: number }>(payload)?.exitCode ?? 0;
-        if (this.exitCb) this.exitCb(code);
-        else this.pendingExit = code;
+        this.exited(code);
         return;
       }
       default:
         log.warn("unknown frame from supervisor", { id: this.id, type });
     }
+  }
+
+  private exited(...exit: Parameters<ExitHandler>): void {
+    if (this.exitCb) this.exitCb(...exit);
+    else this.pendingExit = exit;
   }
 
   /** Reject the pending handshake, if one is still outstanding. */
@@ -282,6 +289,7 @@ export class SupervisorLink {
       }
     }
     if (this.disposed || this.ended) return;
+    // Claimed before anything is awaited: this is now the only path that ends it.
     this.ended = true;
     // Ask the disk how it went before giving up on knowing (DRY-79). The
     // supervisor writes its exit record BEFORE broadcasting the Exit frame, so
@@ -298,6 +306,29 @@ export class SupervisorLink {
     // always meant: the supervisor is gone and nothing wrote down why.
     const record = readExitRecord(this.id);
     const code = record?.exitCode ?? -1;
+    // With no record the agent may be running: a killed supervisor does not take
+    // one that ignores hang-up with it, and one that still runs but cannot be
+    // reached is about to be declared over. Stopped BEFORE the ending is told to
+    // anyone (DRY-127). With a record the session ended by itself, and whatever
+    // it left running is meant to be.
+    let unstopped = false;
+    if (!record) {
+      const stopped = await confirmedStop(this.id);
+      // Shutting down: say nothing, and the next boot finds the files.
+      if (this.disposed) return;
+      if (!stopped.gone && stopped.reason !== "unsupported_host") {
+        unstopped = true;
+        try {
+          markEnded(this.id);
+        } catch (err) {
+          log.warn("could not mark the session as ended", { id: this.id, err: String(err) });
+        }
+        log.error("ending a session whose processes could not be confirmed stopped", {
+          id: this.id,
+          detail: stopped.detail,
+        });
+      }
+    }
     log.warn("supervisor is gone without an exit frame — treating the session as ended", {
       id: this.id,
       supervisorPid: this.helloValue?.pid,
@@ -307,8 +338,7 @@ export class SupervisorLink {
       exitCode: code,
       from: record ? "exit record" : "unknown",
     });
-    if (this.exitCb) this.exitCb(code);
-    else this.pendingExit = code;
+    this.exited(code, unstopped);
   }
 
   write(data: string): void {

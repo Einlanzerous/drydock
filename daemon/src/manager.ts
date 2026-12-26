@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 import { CONFIG } from "./config.js";
 import { log } from "./log.js";
 import type { SessionHistoryRecorder } from "./history.js";
-import { forget, listMeta, readExitRecord, readScrollback, readSupervisorLog } from "./sessions-dir.js";
+import {
+  forget,
+  listMeta,
+  readExitRecord,
+  readScrollback,
+  readSupervisorLog,
+  wasEnded,
+} from "./sessions-dir.js";
 import { ConnectionDropped, ProtocolMismatch, SupervisorLink } from "./supervisor/link.js";
 import { confirmedStop, supervisorPids } from "./supervisor/stop.js";
 import type { SessionMeta } from "./supervisor/wire.js";
@@ -225,6 +232,10 @@ export class SessionManager {
    */
   private async reclaim(meta: SessionMeta): Promise<PtySession | undefined> {
     try {
+      if (wasEnded(meta.id)) {
+        await this.finishEnded(meta);
+        return undefined;
+      }
       let link = await this.dialIndexed(meta);
       // Launched just before we went down, and not listening yet.
       if (!link && !meta.killedAt) link = await this.awaitStarting(meta);
@@ -345,6 +356,29 @@ export class SessionManager {
       log.warn("could not reconcile a session — skipping it", { id: meta.id, err: String(err) });
       return undefined;
     }
+  }
+
+  /**
+   * A daemon already reported this one over but could not confirm its processes
+   * stopped (DRY-127). Never adopted, never announced again: stopped if it can be.
+   */
+  private async finishEnded(meta: SessionMeta): Promise<void> {
+    // With a record the child has since ended by itself, so nothing is stopped.
+    if (!readExitRecord(meta.id)) {
+      const stopped = await confirmedStop(meta.id);
+      if (!stopped.gone && stopped.reason !== "unsupported_host") {
+        log.error("could not stop an ended session — keeping its files", {
+          id: meta.id,
+          detail: stopped.detail,
+        });
+        return;
+      }
+      log.warn("stopped what an ended session had left running", {
+        id: meta.id,
+        stopped: stopped.signalled.join(",") || undefined,
+      });
+    }
+    forget(meta.id);
   }
 
   /** Undefined when there is no supervisor to talk to. */

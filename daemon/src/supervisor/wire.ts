@@ -119,6 +119,11 @@ export const SUFFIX = {
    * here as a session.
    */
   tools: ".tools",
+  /**
+   * This session has been reported over while something of it could not be
+   * stopped (DRY-127). Boot finishes the stop and announces nothing.
+   */
+  ended: ".ended",
 } as const;
 
 /** The supervisor's opening statement. Everything the daemon can't re-derive. */

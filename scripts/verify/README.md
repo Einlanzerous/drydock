@@ -3348,16 +3348,19 @@ One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 A spawn that times out leaves no process behind, a daemon restarted while a
 supervisor is still starting adopts it, an orphaned agent that ignores hang-up
 is stopped at boot, and another daemon's sessions are left alone even when they
-carry the dead session's `DRYDOCK_SESSION_ID`. Starts its own daemons on :4730
-(`PORT` overrides) and the port after it. Linux only, no CLI, tracker or
-browser. Run it when touching `daemon/src/supervisor/stop.ts`,
-`SupervisorLink.start` or `SessionManager.reconcile`.
+carry the dead session's `DRYDOCK_SESSION_ID`. A supervisor lost while the
+daemon is up is stopped before the ending is announced, and announced once,
+through kills, shutdowns and stops that cannot be confirmed. Starts its own
+daemons on :4730 (`PORT` overrides) and the port after it, and a stub tracker on
+the one after that. Linux only, no CLI, real tracker or browser. Run it when
+touching `daemon/src/supervisor/stop.ts`, `SupervisorLink.start` or `recover`,
+or `SessionManager.reconcile`.
 
 ```sh
 (cd daemon && node --import tsx ../scripts/verify/confirmed-stop.mts)
 ```
 
-**34 passed**, in about half a minute.
+**87 passed**, in about a minute and a half.
 
 The code under test signals processes. While changing it, run the harness in a
 container, where `/proc` holds only what the harness started:
@@ -3373,17 +3376,23 @@ docker run --rm --init --network none --user "$(id -u):$(id -g)" \
 
 ### Making sure this one still discriminates
 
-`DAEMON_ROOT` against the unpatched daemon (`2799059`): **14 passed, 12
-failed** (it has no function to call, so the last section is one failure).
+`DAEMON_ROOT` against the unpatched daemon (`2799059`): **33 passed, 46
+failed** (it has no function to call, so section 6 is one failure). Against
+`0e06934`, which stopped nothing under a live daemon: **59 passed, 28 failed**,
+all in sections 7 to 13.
 
 One mutation at a time, in a copy of `daemon/` passed as `DAEMON_ROOT`:
 
 | mutation | fails |
 |---|---|
-| no environment search | 9 |
+| no environment search | 33 |
 | supervisors not asked before environments | 2 |
-| no SIGKILL | 11 |
+| no SIGKILL | 33 |
 | no wait at boot for a starting supervisor | 3 |
 | a supervisor recording elsewhere is not refused | 2 |
-| one that had listened is stopped too | 2 |
+| one that had listened is stopped at boot too | 2 |
 | a failed spawn is not stopped | 3 |
+| no stop under a live daemon | 28 |
+| stops even when there is an exit record | 1 |
+| files removed although the stop was not confirmed | 9 |
+| boot ignores `<id>.ended` | 4 |
