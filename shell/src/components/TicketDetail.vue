@@ -144,10 +144,10 @@ const loadError = ref<string | null>(null);
 const prompt = ref("");
 const cwd = ref("");
 const cwdMatched = ref(true);
-// Spawn the agent already in "auto" (hands-off) permission mode so tools run
-// without approval prompts. Passed to claude as `--permission-mode auto`, which
-// the daemon's PreToolUse hook treats as hands-off. On by default; toggle off
-// for a ticket you want to babysit.
+// Spawn the agent already in "auto" (hands-off) permission mode: the CLI judges
+// each call and only now and then asks (DRY-126). Passed to claude as
+// `--permission-mode auto`, which the daemon's PreToolUse hook treats as
+// hands-off. On by default; toggle off for a ticket you want to babysit.
 const auto = ref(true);
 
 // DRY-27: start an unattended run where everyone signed in can watch it.
