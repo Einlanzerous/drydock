@@ -526,6 +526,16 @@ export class PtySession {
   private activity?: string;
   private failure?: RunFailure;
   private handoff?: string;
+  /**
+   * When the PTY last printed, and when somebody last submitted a line to it
+   * (DRY-140). Both 0 until it happens under this daemon: a ticket run is not
+   * closed while its terminal is drawing, or after a reply.
+   */
+  lastOutputAt = 0;
+  lastLineAt = 0;
+  /** Set when the daemon is closing a handed-back ticket run (DRY-140). */
+  private closedAs?: "finished" | "failed";
+  private closedReason?: string;
   /** Recent tool calls and the model the CLI last named (DRY-110). */
   private readonly tools = new ToolHistory();
   private model?: string;
@@ -922,8 +932,14 @@ export class PtySession {
     // (DRY-49's trap 2, which this path would otherwise have reintroduced by
     // the back door), and it keeps this ending the same shape as the one the
     // live path produces — transcript kept, no tracker comment.
-    session.stoppedByRequest = Boolean(meta.killedAt);
-    if (exitCode !== 0 && !session.stoppedByRequest) {
+    const saved = readToolHistory(meta.id);
+    // The daemon's own close is not somebody stopping it (DRY-140).
+    session.closedAs = saved?.closedAs;
+    session.stoppedByRequest = Boolean(meta.killedAt) && !session.closedAs;
+    if (session.closedAs === "failed") {
+      session.failure = { at: endedAt, reason: saved?.closedReason ?? "closed as failed", lastLine: session.lastOutputLine() };
+      session.closedReason = saved?.closedReason;
+    } else if (exitCode !== 0 && !session.stoppedByRequest && !session.closedAs) {
       session.failure = {
         at: endedAt,
         reason: `exited ${exitCode} while the daemon was down`,
@@ -932,7 +948,6 @@ export class PtySession {
     }
     // A comment from before we went down was about the turn it handed back, so it
     // does not cover a failure since (DRY-107).
-    const saved = readToolHistory(meta.id);
     session.outcomeCommented = !session.failure && Boolean(saved?.outcomeCommented);
     // For the handoff of a run that ended while we were down (DRY-96).
     session.reportedMode = saved?.reportedMode;
@@ -1119,6 +1134,7 @@ export class PtySession {
   }
 
   private onData(data: string): void {
+    this.lastOutputAt = Date.now();
     const chunk = Buffer.from(data, "utf8");
     this.scrollback.push(chunk);
     this.scrollbackBytes += chunk.byteLength;
@@ -1147,7 +1163,9 @@ export class PtySession {
     // handoff. A run killed after a gate timeout already has a failure reason —
     // don't overwrite the explanation with whatever the CLI printed on its way
     // out.
-    if (exitCode !== 0 && !this.failure && !this.stoppedByRequest) {
+    if (this.closedAs === "failed" && !this.failure) {
+      this.failure = { at: Date.now(), reason: this.closedReason ?? "closed as failed", lastLine: this.lastOutputLine() };
+    } else if (exitCode !== 0 && !this.failure && !this.stoppedByRequest && !this.closedAs) {
       this.failure = {
         at: Date.now(),
         reason: `exited ${exitCode}`,
@@ -1179,9 +1197,13 @@ export class PtySession {
       this.pending.delete(requestId);
       this.settleTool(p.callId, "unanswered");
     }
-    this.announceRunEnd(
-      this.failure ? "failed" : this.stoppedByRequest ? "stopped" : "finished",
-    );
+    // A close keeps what the hand-back wrote: its handoff is not rewritten as
+    // a clean exit (DRY-140).
+    if (!(this.closedAs === "finished" && this.handoff)) {
+      this.announceRunEnd(
+        this.failure ? "failed" : this.stoppedByRequest ? "stopped" : "finished",
+      );
+    }
     // Unconditional, unlike the line above (DRY-56). History records every
     // session; the run artefacts record only the unattended ones.
     this.notifyEnded(this);
@@ -1456,6 +1478,8 @@ export class PtySession {
     this.reportedMode = saved.reportedMode;
     this.waitingOn = saved.waitingOn;
     this.outcomeCommented = Boolean(saved.outcomeCommented);
+    this.closedAs = saved.closedAs;
+    this.closedReason = saved.closedReason;
     this.saveTools();
   }
 
@@ -1472,6 +1496,8 @@ export class PtySession {
         calls: this.tools.entries(),
         waitingOn: this.waitingOn,
         outcomeCommented: this.outcomeCommented || undefined,
+        closedAs: this.closedAs,
+        closedReason: this.closedReason,
       });
     } catch (err) {
       log.warn("could not save the tool history", { id: this.id, err: String(err) });
@@ -1593,6 +1619,7 @@ export class PtySession {
     // Any user input means they've responded — drop the "your turn" flag so the
     // pane stops glowing the moment they start interacting again.
     this.clearIdle();
+    if (handsOver(data, "turn")) this.lastLineAt = Date.now();
     if (this.waitingOn && handsOver(data, this.waitingOn)) this.setWaiting(undefined);
     this.link?.write(data);
   }
@@ -1637,7 +1664,7 @@ export class PtySession {
     // was watching; they pressed the button. The one exception is the
     // unanswered-gate path, which kills too — it records its failure first, so
     // the check below leaves that verdict alone.
-    if (!this.failure) this.stoppedByRequest = true;
+    if (!this.failure && !this.closedAs) this.stoppedByRequest = true;
     // Recorded BEFORE the kill is sent, and that ordering is the point (DRY-57
     // review). Everything that cleans up after a kill depends on the child
     // actually dying and the Exit frame coming back; if it ignores the signal,
@@ -1833,6 +1860,21 @@ export class PtySession {
     this.settleTool(p.callId, decision === "allow" ? "approved" : "denied", "user");
     p.resolve({ decision, reason });
     return true;
+  }
+
+  /**
+   * The daemon is about to close this handed-back run, which is not a person
+   * stopping it: the ending keeps the outcome the run already has (DRY-140).
+   * Saved beside the session, so a restart in the middle reads it too.
+   */
+  closeAs(outcome: "finished" | "failed", reason?: string): void {
+    this.closedAs = outcome;
+    this.closedReason = reason;
+    this.saveTools();
+  }
+
+  get closedByDaemon(): boolean {
+    return this.closedAs !== undefined;
   }
 
   info(): SessionInfo {

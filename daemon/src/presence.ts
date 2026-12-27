@@ -20,6 +20,13 @@ export interface PresenceOptions {
   retryForMs?: number;
   /** How long a `done` waits to learn whether the run-end comment was posted. */
   commentWaitMs?: number;
+  /**
+   * For a session whose run's ending is still to be accepted (DRY-140): a `done`
+   * that arrives first is recorded as an ending nobody explained, so it waits
+   * for this, `holdMs` at most.
+   */
+  hold?: (sessionId: string) => Promise<unknown> | undefined;
+  holdMs?: number;
 }
 
 const MAX_RETRY_WAIT_MS = 60 * 1000;
@@ -59,6 +66,8 @@ export class PresenceReporter {
       retryMs: 5 * 1000,
       retryForMs: 10 * 60 * 1000,
       commentWaitMs: 30 * 1000,
+      hold: () => undefined,
+      holdMs: 10 * 60 * 1000,
       ...opts,
     };
   }
@@ -138,6 +147,8 @@ export class PresenceReporter {
    */
   private async sendDone(entry: Entry): Promise<void> {
     const { session } = entry;
+    const held = this.opts.hold(session.id);
+    if (held) await Promise.race([held, sleep(this.opts.holdMs)]);
     if (session.outcomePosting) {
       await Promise.race([session.outcomePosting, sleep(this.opts.commentWaitMs)]);
     }

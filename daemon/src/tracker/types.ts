@@ -338,6 +338,23 @@ export interface TrackerProvider {
    * answers `claimed`. Throws when the tracker could not be asked.
    */
   claim?(key: string, runId: string): Promise<{ claimed: true } | { claimed: false; why: string }>;
+  /** Add what was learned about a claimed run after it started (DRY-140). */
+  updateRun?(runId: string, patch: RunPatch, timeoutMs: number): Promise<void>;
+  /** Say how a run ended (DRY-140). Repeating the same outcome is accepted. */
+  endRun?(runId: string, end: RunEnding, timeoutMs: number): Promise<void>;
+}
+
+export interface RunPatch {
+  session_ref?: string;
+  host?: string;
+  branch?: string;
+  usage_session_id?: string;
+}
+
+export interface RunEnding {
+  outcome: "finished" | "failed" | "stopped";
+  /** Required with `failed`. */
+  reason?: string;
 }
 
 /** What the shell needs to know about the active provider (no credentials). */

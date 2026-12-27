@@ -2,10 +2,11 @@
 
 Switchyard can ask this daemon to start an unattended run on a ticket. The
 design is DRY-111's plan, revision 5; DRY-139 builds the start, the look-up and
-the preview. Reporting the ending, the hand-back and closing sessions are DRY-140.
+the preview. Reporting the ending, the hand-back and closing sessions are DRY-140
+(`dry-140-run-end.md`).
 
-**No start token should be issued until DRY-140 is released.** Until then every
-run would end in Switchyard as `unknown`.
+**No start token should be issued until DRY-140 is released.** Without it every
+run ends in Switchyard as `unknown`.
 
 ## What holds it together
 
@@ -63,9 +64,4 @@ a UUID is a 400.
 tracker token needs `runs:write` and has to belong to the user named in
 Switchyard's `DRYDOCK_AGENT_USER`.
 
-## Left for DRY-140
-
-The record keeps `key`, `session_id`, `consumer` and the worktree for it. A place
-under the limit is given back when a start is refused, the session ends or
-somebody takes it over; the hand-back will be a fourth way. `signal()` in
-`ticket-runs.ts` sees every hook of a run.
+What happens after `started` is in `dry-140-run-end.md`.

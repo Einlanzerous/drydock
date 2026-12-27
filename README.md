@@ -203,8 +203,17 @@ many at a time as the limit allows. Anyone who can edit such a ticket is steerin
 that agent. A container per run (DRY-118) would be the stronger answer and is not
 built. With auth off the token still limits its holder but protects nothing.
 
-**Do not issue one yet.** The daemon does not report a run's ending to Switchyard
-until DRY-140 is released.
+Once a run has started, the daemon tells Switchyard which session it is and then,
+once, how it ended: `finished`, `failed` with a reason, or `stopped` (DRY-140). A
+turn counts after 10 seconds with no hook and no terminal output, or after 15
+minutes without a hook if the terminal never goes quiet. A run that has handed
+back is closed 30 minutes later, unless somebody has replied or taken it over.
+One that left a background task or a wake-up behind is paused, not handed back:
+if nothing comes of it, it can stay open about two and a half hours, and longer
+if something keeps waking it.
+
+**Do not issue a token until the running release has DRY-140.** Without it every
+run ends in Switchyard as `unknown`.
 
 ### Is it healthy, and is it suspect?
 

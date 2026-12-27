@@ -129,7 +129,15 @@ const ticketCache = new TicketListCache(CONFIG.tracker.cache.ticketsMs, {
 manager.onRunEnd(runEndHandler(tracker));
 
 // Which sessions are live on a ticket, for a tracker that keeps track (DRY-107).
-const presence = new PresenceReporter(tracker, { heartbeatMs: CONFIG.tracker.presenceHeartbeatMs });
+const presence = new PresenceReporter(tracker, {
+  heartbeatMs: CONFIG.tracker.presenceHeartbeatMs,
+  retryForMs: CONFIG.tracker.presenceDoneRetryMs,
+  // A `done` ahead of its run's ending would end the run as unknown (DRY-140).
+  hold: (sessionId) => ticketRuns.endOwed(sessionId),
+  holdMs: CONFIG.ticketRuns.doneHoldMs,
+});
+// Ahead of presence, so a run knows its session ended before `done` asks.
+manager.onPresence((session) => ticketRuns.sessionChanged(session));
 manager.onPresence((session) => presence.changed(session));
 
 /**
@@ -1089,9 +1097,8 @@ const server = http.createServer(async (req, res) => {
           error: "only {autonomous:false} is supported — a session cannot be made autonomous",
         });
       }
-      if (ticketRuns.isStopping(session.id)) {
-        return send(res, 409, { error: "this run failed to start and is being stopped" });
-      }
+      const going = ticketRuns.goingWhy(session.id);
+      if (going) return send(res, 409, { error: going });
       session.takeOver();
       ticketRuns.takenOver(session.id);
       return send(res, 200, { session: session.info() });
@@ -1889,6 +1896,7 @@ const server = http.createServer(async (req, res) => {
       }
       // Every call named here has its result, however it got it (DRY-129).
       if (pathname === "/hook/posttoolbatch") {
+        await ticketRuns.signal(session, body, "after");
         for (const c of Array.isArray(body.tool_calls) ? body.tool_calls : []) {
           session.callFinished(c?.tool_name ?? "unknown", c?.tool_input ?? {}, c?.tool_use_id, body.agent_id);
         }
@@ -1896,7 +1904,7 @@ const server = http.createServer(async (req, res) => {
       }
       // A run still starting, in a mode it may not have (DRY-139): no answer
       // until it has been stopped, and then only a refusal.
-      const held = ticketRuns.signal(session, body);
+      const held = ticketRuns.signal(session, body, pathname === "/hook/permissionrequest" ? "tool" : "after");
       if (held) {
         await held;
         return send(
@@ -1985,7 +1993,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req).catch(() => ({}));
       const session = await manager.whenRegistered(sessionId);
       if (!session || !hookAuthorized(session, req)) return send(res, 200, {});
-      const held = ticketRuns.signal(session, body);
+      const held = ticketRuns.signal(session, body, "prompt");
       noteFromHook(session, body);
       if (!held) return send(res, 200, {});
       await held;
@@ -2005,7 +2013,23 @@ const server = http.createServer(async (req, res) => {
       if (session && hookAuthorized(session, req)) {
         // The turn is over, so no call of it is left to be asked about.
         session.preAnswers.clear();
-        await ticketRuns.signal(session, body);
+        await ticketRuns.signal(session, body, "stop");
+        session.markIdle();
+        noteFromHook(session, body);
+      }
+      return send(res, 200, {});
+    }
+
+    // --- StopFailure hook endpoint (DRY-140) ---
+    // A turn that died on an API error, from ticket runs' CLIs and any other
+    // unattended one; only a ticket run does anything with it.
+    if (pathname === "/hook/stopfailure" && req.method === "POST") {
+      const sessionId = (req.headers["x-drydock-session"] as string | undefined) ?? "";
+      const body = await readJson(req).catch(() => ({}));
+      const session = await manager.whenRegistered(sessionId);
+      if (session && hookAuthorized(session, req) && ticketRuns.follows(session.id)) {
+        session.preAnswers.clear();
+        await ticketRuns.signal(session, body, "error");
         session.markIdle();
         noteFromHook(session, body);
       }
