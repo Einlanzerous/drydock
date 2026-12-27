@@ -33,6 +33,7 @@ import {
   inRun,
   issue,
   ONLY,
+  openGate,
   PASSWORD,
   PORT as BASE,
   reap,
@@ -116,6 +117,12 @@ setInterval(() => {
       clearInterval(drawing);
       if (c.draw) drawing = setInterval(() => process.stdout.write("."), c.draw);
       done("");
+    }
+    else if (c.leave) {
+      // Something the agent started that outlives it.
+      const left = cp.spawn("sleep", ["120"], { detached: true, stdio: "ignore" });
+      left.unref();
+      done(left.pid);
     }
     else if (c.deaf) { for (const s of ["SIGHUP", "SIGTERM", "SIGINT"]) process.on(s, () => {}); done(""); }
     else if (c.exit !== undefined) { done(""); process.exit(c.exit); }
@@ -718,6 +725,84 @@ await section("quiet", { auth: "single" }, { DRYDOCK_TICKET_RUN_QUIET_MS: String
   none("nor does a long turn that keeps drawing", drawing);
   await kill(rig, gated.id);
   await gate;
+});
+
+await section("answered", { auth: "single" }, { DRYDOCK_TICKET_RUN_QUIET_MS: String(QUIET_MS) }, async (rig) => {
+  // Waited for: a Stop sent before the gate is up would be cleared by its hook.
+  const raised = async (id: string): Promise<string> => {
+    const requestId = await until(() => openGate(rig.c, id), 15_000);
+    if (!requestId) throw new Error("no gate was raised");
+    return requestId;
+  };
+  /** Hold the open gate for `ms`, allow it, and say when. */
+  const answer = async (id: string, ms: number): Promise<number> => {
+    await raised(id);
+    await sleep(ms);
+    const requestId = await raised(id);
+    const at = Date.now();
+    await rig.c.call("POST", `/api/sessions/${id}/permission`, rig.c.owner, { requestId, decision: "allow" });
+    return at;
+  };
+  // Nothing moves after the answer, so the limit does apply: but from then.
+  const fromTheAnswer = async (label: string, r: Started, at: number): Promise<void> => {
+    await ended(r.run, QUIET_MS + 5000);
+    const after = (ends(r.run)[0]?.at ?? at) - at;
+    check(label, after >= QUIET_MS - 500, `${after}ms after the answer, ${shown(r.run)}`);
+  };
+
+  let r = await begin(rig);
+  let asked = ask(r.id);
+  let at = await answer(r.id, QUIET_MS + 1500);
+  await asked;
+  await fromTheAnswer("a gate answered after the quiet limit: the limit counts from the answer", r, at);
+
+  r = await begin(rig);
+  asked = ask(r.id);
+  await raised(r.id);
+  rig = await crash(rig);
+  at = await answer(r.id, QUIET_MS + 1500);
+  await asked;
+  await fromTheAnswer("and so with a restart while it was open", r, at);
+
+  // A turn that ended under an open gate: a background subagent's question.
+  for (const [what, held, draw] of [
+    ["the settle time counts from the answer", SETTLE_MS + 1500, 0],
+    ["and so does the limit for a terminal that keeps drawing", BUSY_MS + 1500, 400],
+  ] as const) {
+    r = await begin(rig);
+    asked = ask(r.id);
+    await raised(r.id);
+    await stopHook(r.id);
+    if (draw) await cli(r.id, { draw });
+    await answer(r.id, held);
+    await asked;
+    await sleep(800);
+    none(what, r);
+    if (draw) await cli(r.id, { draw: 0 });
+    await ended(r.run);
+    one(`${what}: then it is handed back`, r, "finished");
+  }
+});
+
+await section("stuck", { auth: "single" }, { DRYDOCK_TICKET_RUN_LINGER_MS: "1000" }, async (rig) => {
+  const r = await begin(rig);
+  const left = Number(await cli(r.id, { leave: true }));
+  const alive = (): boolean => file(`/proc/${left}/cmdline`).startsWith("sleep");
+  try {
+    fs.writeFileSync(NOKILL, "");
+    await stopHook(r.id);
+    await ended(r.run);
+    const gaveUp = await until(
+      () => file(`${VERIFY}/daemon.log`).split("\n").some((l) => l.includes("could not stop a ticket run") && l.includes(r.run)),
+      20_000,
+    );
+    check("a close that cannot stop everything says so", Boolean(gaveUp) && alive() && !(await listed(rig, r.id)));
+    fs.rmSync(NOKILL);
+    check("and it is tried again, without a restart, until nothing is left", Boolean(await until(() => !alive(), 20_000)));
+    one("the run still says finished, reported once", r, "finished");
+  } finally {
+    if (alive()) process.kill(left, "SIGKILL");
+  }
 });
 
 await section("quiet-off", { auth: "single" }, {}, async (rig) => {

@@ -3656,12 +3656,14 @@ need a throwaway database in `DRY106_DATABASE_URL`, and SKIP without one. The
 code under test signals processes, so prefer a container, as for
 `ticket-runs.mts`.
 
-**92 passed**, with the database.
+**101 passed**, with the database.
 
 ### Making sure this one still discriminates
 
-`DAEMON_ROOT` against the unpatched daemon (`c1d872f`): **27 passed, 53 failed**
-(sections stop early, so the total is smaller). One mutation at a time, in a copy
+`DAEMON_ROOT` against the unpatched daemon (`c1d872f`): **29 passed, 60 failed**
+(sections stop early, so the total is smaller). Against the first cut
+(`6192f3c`), `ONLY=answered,stuck`: **4 passed, 5 failed**, the late answer to a
+gate and the close that is not tried again. One mutation at a time, in a copy
 of `daemon/`, running only the sections named:
 
 | mutation | sections | fails |
@@ -3678,4 +3680,9 @@ scratch checkout), this was checked once by hand: `Stop` names a running
 background shell in `background_tasks` and a scheduled prompt in `session_crons`;
 `UserPromptSubmit` fires for the typed prompt, for the shell's completion and for
 the scheduled prompt; and the terminal is silent while the agent waits on either.
+It keeps drawing while a repo's own `Stop` hook runs (longest gap 0.46s; 1.08s
+with reduced motion), while such a hook runs and then blocks (0.45s), and through
+a 60 second foreground tool call (0.43s; 1.28s). To measure again, add a
+`sleep 60` `Stop` hook in an uncommitted `.claude/settings.local.json` in the
+session's directory and time the terminal's data frames.
 `ScheduleWakeup`, a subagent's report and `StopFailure` were not tried.

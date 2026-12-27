@@ -58,6 +58,10 @@ interface Followed {
   /** When this daemon began watching; silence before it is not known. */
   since: number;
   lastHookAt: number;
+  /** When a gate was last seen open: waiting on one is not silence. */
+  askedAt: number;
+  /** Closing, and nothing of the session is left. */
+  closed?: boolean;
   /** Loaded at boot and not in the registry after reconcile. */
   orphan?: boolean;
   /** Its previous daemon had already asked for it to stop. */
@@ -96,6 +100,7 @@ export class RunEndings {
       record,
       since: now,
       lastHookAt: now,
+      askedAt: 0,
       retryAt: 0,
       backoff: 0,
       stopRetryAt: 0,
@@ -321,12 +326,17 @@ export class RunEndings {
     const { record } = f;
     if (record.state !== "started") return;
     const session = this.deps.manager.get(record.session_id);
+    // Ahead of whether it is still running: its own exit does not show that
+    // what it started went with it.
+    if (record.closing) {
+      if (!f.closed) void this.close(f, session);
+      return;
+    }
     if (!session) {
       if (f.orphan) void this.orphan(f);
       return;
     }
     if (!session.running) return this.ended(f, session);
-    if (record.closing) return void this.close(f, session);
     if (!session.isAutonomous) return this.markTaken(f);
     if (record.taken_over) return;
     const { settleMs, busySettleMs, quietMs, lingerMs } = CONFIG.ticketRuns;
@@ -336,16 +346,19 @@ export class RunEndings {
       record.handed_back_at = undefined;
       this.deps.save(record);
     }
-    // A gate is a question somebody may still answer.
+    // A gate is a question somebody may still answer. The time it is open
+    // counts as heard from: nothing else moves while it is, so without this the
+    // tick after a late answer finds the whole wait as silence.
     const asking = session.info().pendingPermissions > 0;
+    if (asking) f.askedAt = now;
 
     const { turn } = record;
     if (turn && !turn.paused && !asking) {
-      const hook = Math.max(turn.at, f.lastHookAt);
+      const hook = Math.max(turn.at, f.lastHookAt, f.askedAt);
       const heard = Math.max(hook, session.lastOutputAt, session.lastLineAt);
       if (now - heard >= settleMs || now - hook >= busySettleMs) return this.handBack(f, session, false);
     }
-    const silentSince = Math.max(f.lastHookAt, session.lastOutputAt, session.lastLineAt);
+    const silentSince = Math.max(f.lastHookAt, f.askedAt, session.lastOutputAt, session.lastLineAt);
     if (quietMs > 0 && record.handed_back_at === undefined && !asking && now - silentSince >= quietMs) {
       return this.handBack(f, session, true);
     }
@@ -379,17 +392,20 @@ export class RunEndings {
 
   // --- closing, and what a restart left -----------------------------------------
 
-  private async close(f: Followed, session: PtySession): Promise<void> {
+  /** Tried again until the confirmed stop says nothing of the session is left. */
+  private async close(f: Followed, session: PtySession | undefined): Promise<void> {
     if (f.stopping || Date.now() < f.stopRetryAt) return;
     const { record } = f;
     f.stopping = true;
     try {
-      const result = record.outcome?.result === "failed" ? "failed" : "finished";
-      session.closeAs(result, result === "failed" ? record.outcome?.reason : undefined);
-      session.kill();
-      const deadline = Date.now() + EXIT_WAIT_MS;
-      while (session.running && Date.now() < deadline) await wait(100);
-      await this.confirm(f);
+      if (session?.running) {
+        const result = record.outcome?.result === "failed" ? "failed" : "finished";
+        session.closeAs(result, result === "failed" ? record.outcome?.reason : undefined);
+        session.kill();
+        const deadline = Date.now() + EXIT_WAIT_MS;
+        while (session.running && Date.now() < deadline) await wait(100);
+      }
+      f.closed = await this.confirm(f);
     } finally {
       f.stopping = false;
       f.stopRetryAt = Date.now() + STOP_RETRY_MS;
@@ -416,14 +432,14 @@ export class RunEndings {
     if (f.stopping || Date.now() < f.stopRetryAt) return;
     const { record } = f;
     const id = record.session_id;
-    if (record.outcome && !record.closing) {
+    if (record.outcome) {
       f.orphan = false;
       return;
     }
     f.stopping = true;
     try {
       const exit = readExitRecord(id);
-      if (!exit && !record.closing && !f.killed && hasListened(id) && (await supervisorPids(id))?.length !== 0) return;
+      if (!exit && !f.killed && hasListened(id) && (await supervisorPids(id))?.length !== 0) return;
       if (!(await this.confirm(f))) return;
       // Its own exit may have been reported while we looked.
       if (this.deps.manager.get(id)) return;

@@ -36,6 +36,27 @@ A run nothing has been heard from for two hours (no hook, no output, no typed
 line, no open gate) is counted as handed back: `finished` if the last word was
 the end of a turn, else `failed`.
 
+The time a gate is open counts as heard from, for all three waits (10 seconds, 15
+minutes, two hours). Nothing else moves while a question is open, so without it a
+late answer was followed at once by the run being counted as handed back, and
+after two hours as `failed`. The 30 minutes before a close needs no such rule: a
+gate's hook ends the hand-back, and a run with a gate open cannot be handed back.
+
+### What the CLI draws
+
+The 10 seconds is only safe if the terminal keeps drawing while the agent is not
+done. Measured with `claude` 2.1.358 (sonnet, one run each, 60 seconds each):
+
+| while | longest gap in output | with `prefersReducedMotion` |
+|---|---|---|
+| a repo's own `Stop` hook runs | 0.46s | 1.08s |
+| that hook runs, then blocks and sends the agent back | 0.45s | not tried |
+| a foreground tool call runs | 0.43s | 1.28s |
+
+Our `Stop` hook arrives as the repo's starts, not after it: hooks run in
+parallel. So while another hook works, the redrawing is what holds the run open.
+Check these again if the CLI's spinner changes.
+
 ## Closing
 
 A handed-back session is closed after 30 minutes, through the confirmed stop
@@ -43,7 +64,9 @@ A handed-back session is closed after 30 minutes, through the confirmed stop
 (the wait starts again), while a gate is open, or after somebody has taken it
 over. A submitted line or a resumed agent cancels; half-typed text and a
 terminal's focus report do not. Once the close is written down nothing undoes
-it: hooks are denied and a take-over is a 409.
+it: hooks are denied and a take-over is a 409. A stop that cannot be confirmed
+is tried again every few seconds until nothing of the session is left, whether or
+not the session itself has exited.
 
 A close keeps the run's outcome. History and the handoff say the session was
 closed after handing back, not stopped.
