@@ -75,6 +75,7 @@
     "verify/sweep.mts",
     "verify/ticket-panel.mts",
     "verify/toast-stack.mts",
+    "verify/unattended-panel.mts",
     "verify/tombstone.mts",
     "verify/tracker-cache.mts",
     "verify/window-bar.mts"

@@ -96,6 +96,10 @@ longer true. `bypassPermissions` runs everything, `auto` can block a call or now
 and then ask, and `dontAsk` refuses `git` and `gh` unless an allow rule covers
 them.
 
+Since DRY-96 (`dry-96-unattended-gates.md`) this is no longer only a documented
+limit: a launch under `manual` or `acceptEdits` is refused unless the launcher
+confirms that somebody will answer.
+
 ## The agent can actually do what it is told
 
 Item 3 of the ticket, and the failure mode it names is real: a prompt describing
