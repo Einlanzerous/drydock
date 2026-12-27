@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.0.0](https://github.com/Einlanzerous/drydock/compare/v1.14.0...v2.0.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **daemon:** confirm unattended runs in a mode that asks (DRY-96) ([#124](https://github.com/Einlanzerous/drydock/issues/124))
+
+### Features
+
+* **daemon:** confirm unattended runs in a mode that asks (DRY-96) ([#124](https://github.com/Einlanzerous/drydock/issues/124)) ([528c0d9](https://github.com/Einlanzerous/drydock/commit/528c0d9c3963e7f65c6b25f0bcbfb0a56549f86a))
+
+
+### Bug Fixes
+
+* **daemon:** send SIGKILL before giving up on a stop (DRY-143) ([#126](https://github.com/Einlanzerous/drydock/issues/126)) ([6dc0093](https://github.com/Einlanzerous/drydock/commit/6dc00935ec4a45ef6f996dab498f5b5caf80aa80))
+* **shell:** say when a hands-off run can still ask, and that a Monitor keeps running (DRY-126) ([#128](https://github.com/Einlanzerous/drydock/issues/128)) ([d98b0dd](https://github.com/Einlanzerous/drydock/commit/d98b0ddc7f542ab9981fe39f7c2d8a2ee2519c4e))
+
 ## [1.14.0](https://github.com/Einlanzerous/drydock/compare/v1.13.0...v1.14.0) (2026-12-26)
 
 
