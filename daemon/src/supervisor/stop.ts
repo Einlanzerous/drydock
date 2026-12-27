@@ -14,11 +14,22 @@
 // daemon's: a daemon started from inside a session carries that session's id,
 // and so does every supervisor it launches.
 //
+// A stop answers within `killWaitMs` of its first SIGKILL, which goes out on the
+// first look past `graceMs` that finds anything; with nothing to find, two empty
+// looks settle it. Counted from the SIGKILL and not from the start (DRY-143), a
+// daemon that stalls is late by the stall but cannot give up unsent.
+//
+// A look that throws says nothing either way: it is never an empty one, and the
+// next is tried (DRY-143). Looks still failing `killWaitMs` after the first
+// failure, and past that long since the SIGKILL was due or sent, end the stop
+// as unchecked.
+//
 // All of it is read from /proc, so elsewhere the answer is "cannot tell". A
 // process that dropped the variable AND was orphaned before it was ever seen
 // cannot be found.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { log } from "../log.js";
 import { sessionsDir } from "../sessions-dir.js";
 import { SUFFIX } from "./wire.js";
 
@@ -163,8 +174,9 @@ function sameDir(a: string, b: string): boolean {
 
 /**
  * Stop every process of one session and check that they have gone. Bounded:
- * SIGTERM, SIGKILL after `graceMs`, and an answer `killWaitMs` after that.
- * Never throws, and removes no files: that is for the caller, once `gone`.
+ * SIGTERM, SIGKILL after `graceMs`, and an answer `killWaitMs` after the first
+ * SIGKILL is sent, or refused; failing looks are retried before they end it (see
+ * the header). Never throws, and removes no files: that is for the caller, once `gone`.
  */
 export async function confirmedStop(
   id: string,
@@ -185,11 +197,16 @@ export async function confirmedStop(
   // cleared environment stops looking like ours once its parent has gone.
   const tracked = new Map<string, number>();
   const sent = new Set<string>();
-  const killAt = Date.now() + graceMs;
-  const giveUpAt = killAt + killWaitMs;
+  const began = Date.now();
+  const killAt = began + graceMs;
+  let killSentAt: number | undefined;
   let empty = 0;
-  try {
-    for (;;) {
+  let failedAt: number | undefined;
+  let failed = 0;
+  // Into `detail`, so a production log tells a stall from looks that threw.
+  const after = (): string => `(after ${Date.now() - began} ms, ${failed} failed looks)`;
+  for (;;) {
+    try {
       const table = snapshot();
       // A supervisor of this id recording it somewhere else is another
       // daemon's, whatever the id says (a copied sessions dir).
@@ -203,11 +220,6 @@ export async function confirmedStop(
       // Twice, because a fork can slip between the listing and the reads.
       empty = live.length ? 0 : empty + 1;
       if (empty === 2) return { gone: true, signalled: [...signalled] };
-      if (Date.now() >= giveUpAt) {
-        const pids = live.map(([, pid]) => pid);
-        return no("survivors", `still running: pid ${pids.join(", ")}`, pids);
-      }
-
       const signal = Date.now() >= killAt ? "SIGKILL" : "SIGTERM";
       for (const [key, pid] of live) {
         if (sent.has(`${key}:${signal}`)) continue;
@@ -221,9 +233,27 @@ export async function confirmedStop(
           /* gone already, or not ours to signal: the next look says which */
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      // Only on a look that found something, and after it has been signalled.
+      if (signal === "SIGKILL" && live.length) {
+        killSentAt ??= Date.now();
+        if (Date.now() >= killSentAt + killWaitMs) {
+          const pids = live.map(([, pid]) => pid);
+          return no("survivors", `still running: pid ${pids.join(", ")} ${after()}`, pids);
+        }
+      }
+    } catch (err) {
+      // Also breaks a run of empty looks: two either side of this are not two.
+      empty = 0;
+      failed++;
+      if (failedAt === undefined) {
+        failedAt = Date.now();
+        log.warn("could not look for a session's processes — trying again", { id, err: String(err) });
+      }
+      // Never reset, or looks that alternate failed and empty would not end.
+      if (Date.now() >= Math.max(failedAt, killSentAt ?? killAt) + killWaitMs) {
+        return no("survivors", `could not check: ${String(err)} ${after()}`, [...tracked.values()]);
+      }
     }
-  } catch (err) {
-    return no("survivors", `could not check: ${String(err)}`, [...tracked.values()]);
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
 }

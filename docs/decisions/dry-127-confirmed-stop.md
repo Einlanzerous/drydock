@@ -9,8 +9,8 @@ no listener, and a running daemon whose supervisor went away. The caller heard
 ## The confirmed stop
 
 `confirmedStop(id)` in `daemon/src/supervisor/stop.ts`: find the session's
-processes, SIGTERM them, SIGKILL after 2 s, and answer within 5 s with `gone`,
-or with why not and what is left. It removes no files. DRY-139 calls it too.
+processes, SIGTERM them, SIGKILL after 2 s, and answer with `gone`, or with why
+not and what is left. It removes no files. DRY-139 calls it too.
 
 A process is the session's if it is the supervisor whose command line names
 `<id>.json`, or if walking up from it the first thing to name a session names
@@ -27,6 +27,45 @@ this one: a supervisor's command line, or `DRYDOCK_SESSION_ID`.
   copied index must not reach the original's agents).
 - **No `/proc`, no verdict** (`unsupported_host`). There the callers do what they
   did before, plus a SIGKILL to the supervisor they launched.
+
+## What bounds it (DRY-143)
+
+The wait for SIGKILL to work (3 s) used to be counted from the start of the
+stop. A daemon that stalled past it gave up without having sent SIGKILL, or, on
+a first look that ended late, reported survivors with an empty pid list.
+
+- **Counted from the first SIGKILL sent** (or refused), and only a look that
+  found something can end the stop as `survivors`, after signalling it. A stall
+  makes the answer late by its own length and changes nothing else. With nothing
+  to find, two empty looks still settle it.
+- **A look that throws is neither empty nor final.** It breaks a run of empty
+  looks, signals nothing further and is tried again. Looks still failing 3 s
+  after the first failure, and 3 s past when SIGKILL was due or sent, end the
+  stop as `could not check`. The first failure of a stop is logged.
+- **`detail` carries the elapsed time and the count of failed looks**, so a log
+  tells a stall from looks that threw.
+- **Bounded either way.** A process that cannot be signalled, one seen only now
+  and then, ever new ones and looks that keep failing all end in an answer.
+
+`supervisorPids`, which the boot paths call on their own, does not retry. A
+throw there skips that session with its files kept, for the next boot.
+
+### Two failures whose cause is not established
+
+The harness failed twice on the host under load, once each:
+
+- 86 passed, 1 failed: `the next boot that can: index files gone — ended json
+  log sock tools`. Every process of the session was gone.
+- 83 passed, 4 failed: `never listened: supervisor gone`, `agent gone`, `what
+  the agent started is gone — supervisor agent child detached bare`, `index
+  files gone — json log`. `not adopted` passed.
+
+Neither reproduced in 28 further host runs, or in runs in containers. Both look
+like a stop answering `gone: false` early, and two candidates fit: the clock
+give-up above, or one `/proc` read throwing. Neither has been observed causing
+it. The DRY-143 changes remove both from inside `confirmedStop`. They do not
+rule out a throw from `supervisorPids` (which would leave the second shape), or
+a cause nobody has thought of. A repeat now prints the daemon's lines.
 
 ## The callers
 
