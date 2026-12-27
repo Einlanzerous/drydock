@@ -20,9 +20,10 @@
 // daemon that stalls is late by the stall but cannot give up unsent.
 //
 // A look that throws says nothing either way: it is never an empty one, and the
-// next is tried (DRY-143). Looks still failing `killWaitMs` after the first
-// failure, and past that long since the SIGKILL was due or sent, end the stop
-// as unchecked.
+// next is tried (DRY-143). The stop ends as unchecked on a failed look that is
+// `killWaitMs` past both the SIGKILL (due or sent) and the first failure since a
+// look last found something, and not the first to be that late: a stall that
+// ends in a throw gets one more look.
 //
 // All of it is read from /proc, so elsewhere the answer is "cannot tell". A
 // process that dropped the variable AND was orphaned before it was ever seen
@@ -41,6 +42,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TERM_GRACE_MS = 2 * 1000;
 const KILL_WAIT_MS = 3 * 1000;
 const POLL_MS = 100;
+/** How often `supervisorPids` looks. Counted, not timed: a stall uses up none. */
+const SUPERVISOR_LOOKS = 10;
 
 export type StopResult =
   | { gone: true; signalled: number[] }
@@ -158,10 +161,26 @@ function membersOf(id: string, table: Map<number, Proc>): Proc[] {
   return [...table.values()].filter((p) => !excluded.has(p.pid) && belongs(p));
 }
 
-/** The running supervisors whose command line names this session. */
-export function supervisorPids(id: string): number[] {
+const nextLook = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, POLL_MS));
+
+/**
+ * The running supervisors whose command line names this session, or undefined if
+ * no look worked (DRY-143). That is not "none": a caller must not act as if it
+ * were. Never throws.
+ */
+export async function supervisorPids(id: string): Promise<number[] | undefined> {
   if (process.platform !== "linux") return [];
-  return [...snapshot().values()].filter((p) => p.supervisor?.id === id).map((p) => p.pid);
+  for (let look = 1; ; look++) {
+    try {
+      return [...snapshot().values()].filter((p) => p.supervisor?.id === id).map((p) => p.pid);
+    } catch (err) {
+      if (look === SUPERVISOR_LOOKS) {
+        log.warn("could not look for a session's supervisor", { id, err: String(err) });
+        return undefined;
+      }
+      await nextLook();
+    }
+  }
 }
 
 function sameDir(a: string, b: string): boolean {
@@ -202,6 +221,7 @@ export async function confirmedStop(
   let killSentAt: number | undefined;
   let empty = 0;
   let failedAt: number | undefined;
+  let overdue = false;
   let failed = 0;
   // Into `detail`, so a production log tells a stall from looks that threw.
   const after = (): string => `(after ${Date.now() - began} ms, ${failed} failed looks)`;
@@ -241,19 +261,22 @@ export async function confirmedStop(
           return no("survivors", `still running: pid ${pids.join(", ")} ${after()}`, pids);
         }
       }
+      // What failed before a look that worked says nothing about the next.
+      if (live.length) {
+        failedAt = undefined;
+        overdue = false;
+      }
     } catch (err) {
       // Also breaks a run of empty looks: two either side of this are not two.
       empty = 0;
-      failed++;
-      if (failedAt === undefined) {
-        failedAt = Date.now();
-        log.warn("could not look for a session's processes — trying again", { id, err: String(err) });
-      }
-      // Never reset, or looks that alternate failed and empty would not end.
+      if (!failed++) log.warn("could not look for a session's processes — trying again", { id, err: String(err) });
+      failedAt ??= Date.now();
+      // An empty look clears neither, or one alternating with this would not end.
       if (Date.now() >= Math.max(failedAt, killSentAt ?? killAt) + killWaitMs) {
-        return no("survivors", `could not check: ${String(err)} ${after()}`, [...tracked.values()]);
+        if (overdue) return no("survivors", `could not check: ${String(err)} ${after()}`, [...tracked.values()]);
+        overdue = true;
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    await nextLook();
   }
 }

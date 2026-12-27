@@ -39,16 +39,28 @@ a first look that ended late, reported survivors with an empty pid list.
   makes the answer late by its own length and changes nothing else. With nothing
   to find, two empty looks still settle it.
 - **A look that throws is neither empty nor final.** It breaks a run of empty
-  looks, signals nothing further and is tried again. Looks still failing 3 s
-  after the first failure, and 3 s past when SIGKILL was due or sent, end the
-  stop as `could not check`. The first failure of a stop is logged.
+  looks, signals nothing further and is tried again. The stop ends as `could not
+  check` on a failed look that is 3 s past both SIGKILL (due or sent) and the
+  first failure since a look last found something, and is not the first to be
+  that late, so a stall that ends in a throw gets one more look. A look that
+  found something clears both: without that, one early failure made a later
+  stall final. An empty look clears neither, or looks alternating failed and
+  empty would never end.
 - **`detail` carries the elapsed time and the count of failed looks**, so a log
-  tells a stall from looks that threw.
+  tells a stall from looks that threw. The first failure is logged.
 - **Bounded either way.** A process that cannot be signalled, one seen only now
   and then, ever new ones and looks that keep failing all end in an answer.
 
-`supervisorPids`, which the boot paths call on their own, does not retry. A
-throw there skips that session with its files kept, for the next boot.
+### Looking for a supervisor at boot
+
+`awaitStarting` and `stopUnreachable` ask `supervisorPids`, which used to throw
+and make `reclaim` skip the session, processes and all. It now looks up to ten
+times, 100 ms apart, and answers "unknown" rather than throwing. Unknown is not
+"none":
+
+- the wait for a starting supervisor goes on;
+- one that had listened is left alone, files kept, with an error in the log;
+- one that never listened goes to the confirmed stop, as it would either way.
 
 ### Two failures whose cause is not established
 
@@ -60,12 +72,12 @@ The harness failed twice on the host under load, once each:
   the agent started is gone — supervisor agent child detached bare`, `index
   files gone — json log`. `not adopted` passed.
 
-Neither reproduced in 28 further host runs, or in runs in containers. Both look
-like a stop answering `gone: false` early, and two candidates fit: the clock
-give-up above, or one `/proc` read throwing. Neither has been observed causing
-it. The DRY-143 changes remove both from inside `confirmedStop`. They do not
-rule out a throw from `supervisorPids` (which would leave the second shape), or
-a cause nobody has thought of. A repeat now prints the daemon's lines.
+Neither reproduced in 28 further host runs, or in runs in containers. Three
+candidates fit: the clock give-up, a `/proc` read throwing inside
+`confirmedStop`, and one throwing in `supervisorPids` (which, injected, gives the
+second failure's exact checks). None has been observed causing either. DRY-143
+removes all three, which does not show that it fixes them. A repeat now prints
+the daemon's lines.
 
 ## The callers
 

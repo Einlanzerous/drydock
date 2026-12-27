@@ -78,11 +78,14 @@ const RAN = `${VERIFY}/ran/`;
 const RUNS = `${VERIFY}/runs`;
 /** While it exists the daemon cannot signal anything, so no stop is confirmed. */
 const NOKILL = `${VERIFY}/nokill`;
+/** How many of the daemon's listings of /proc are still to throw; -1 is all. */
+const BLIND = `${VERIFY}/blind`;
 for (const dir of ["bin", "tmp", "cwd", "ran", "runs"]) fs.mkdirSync(`${VERIFY}/${dir}`);
 
 fs.writeFileSync(
   `${VERIFY}/hold.mjs`,
   `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import path from "node:path";
 if (process.argv[1]?.includes("supervisor/main")) {
@@ -116,6 +119,15 @@ if (process.argv[1]?.includes("supervisor/main")) {
     }
     return kill(pid, signal);
   };
+  const readdir = fs.readdirSync;
+  fs.readdirSync = (...args) => {
+    const blind = ${JSON.stringify(BLIND)};
+    const left = args[0] === "/proc" && fs.existsSync(blind) ? Number(fs.readFileSync(blind, "utf8")) : 0;
+    if (!left) return readdir(...args);
+    fs.writeFileSync(blind, String(left - 1));
+    throw Object.assign(new Error("injected EIO"), { code: "EIO" });
+  };
+  syncBuiltinESMExports();
 }
 `,
 );
@@ -501,19 +513,37 @@ async function failedLooks(confirmedStop: Stop): Promise<void> {
   const between = await failing(randomUUID(), (look) => look === 1);
   check("one look fails after an empty one: the answer is still gone", !!between.answer?.gone, JSON.stringify(between.answer));
 
+  // Six seconds is past every deadline; `stalled` ends in a throw.
+  const stalled: [string, number[], number][] = [
+    ["a failed look that ends past the deadline, and another after it", [0, 1], 0],
+    ["a look fails, one works, then one stalls and fails", [0, 2], 2],
+    ["a look fails, then the next stalls and fails", [0, 1], 1],
+    ["a look fails, one works, then one stalls and fails, and so does the next", [0, 2, 3], 2],
+  ];
+  for (const [name, fail, slow] of stalled) {
+    const own = randomUUID();
+    const child = deafProcess(own);
+    await sleep(100);
+    let looks = 0;
+    const late = await listing(
+      (names) => {
+        const look = looks++;
+        if (look === slow) stall(6 * 1000);
+        return fail.includes(look) ? unreadable() : names;
+      },
+      () => confirmedStop(own),
+    );
+    check(`${name}: still stopped`, late.gone && !alive(child), JSON.stringify(late));
+  }
+
   id = randomUUID();
   pid = deafProcess(id);
   await sleep(100);
-  let looks = 0;
-  const late = await listing(
-    (names) => {
-      if (looks++) return names;
-      stall(6 * 1000);
-      return unreadable();
-    },
-    () => confirmedStop(id),
-  );
-  check("a failed look that ends past the deadline does not end the stop", late.gone && !alive(pid), JSON.stringify(late));
+  const { answer: unkilled, took: spent } = await signals(true, () => failing(id, (look) => look % 2 === 1));
+  check("looks alternate failed and finding it, and it cannot be killed: it names what is left",
+    !!unkilled && !unkilled.gone && unkilled.survivors.includes(pid), JSON.stringify(unkilled));
+  check("looks alternate failed and finding it: and answers within its bounds", spent >= 700 && spent < 5 * 1000, `${spent} ms`);
+  process.kill(pid, "SIGKILL");
 
   const cases: [string, (look: number) => boolean][] = [
     ["every look fails", () => true],
@@ -758,12 +788,78 @@ try {
   allGone("unreachable under a live daemon", mute);
   reap(mute);
   await stop(daemon);
+
+  section("14. restarted, and looks at /proc fail");
+  /** A daemon and sessions of this case's own, so no other's leftovers look. */
+  const blindDir = (n: number): string => `${VERIFY}/blind-sessions-${n}/`;
+  for (const [n, fails] of [[1, 3], [2, -1]]) {
+    const dir = blindDir(n);
+    daemon = await launch({ sessions: dir });
+    fs.writeFileSync(HOLD, "");
+    void request().catch(() => {});
+    const s = await arrived(dir);
+    await stop(daemon, "SIGKILL");
+    fs.writeFileSync(BLIND, String(fails));
+    if (fails > 0) {
+      daemon = await launch({ sessions: dir, readyMs: READY_MS });
+      allGone("never listened, a few looks fail", s);
+      fs.rmSync(HOLD);
+    } else {
+      daemon = await launch({
+        sessions: dir,
+        readyMs: 20_000,
+        // Well past the second or so the looks themselves take, or a daemon
+        // that stopped waiting would still find the socket.
+        during: async () => {
+          await sleep(4 * 1000);
+          fs.rmSync(HOLD);
+        },
+      });
+      check("still starting, every look fails: waited for and adopted", (await listed()).includes(s.id));
+      untouched("starting, unseen", s);
+    }
+    fs.rmSync(BLIND);
+    await stop(daemon);
+    reap(s);
+  }
+  for (const [n, fails] of [[3, 3], [4, -1]]) {
+    const dir = blindDir(n);
+    daemon = await launch({ sessions: dir });
+    const s = await session(PORT, dir);
+    await stop(daemon);
+    fs.unlinkSync(`${dir}${s.id.slice(0, 12)}.sock`);
+    fs.writeFileSync(BLIND, String(fails));
+    daemon = await launch({ sessions: dir });
+    const name = `had listened, ${fails > 0 ? "a few looks fail" : "every look fails"}`;
+    untouched(name, s);
+    check(`${name}: its index entry is kept`, filesOf(s).includes("json"), filesOf(s).join(" "));
+    const line = fails > 0
+      ? `cannot be reached — leaving it id=${s.id} supervisorPid=${s.supervisor}`
+      : `cannot tell whether a supervisor is running — leaving the session id=${s.id}`;
+    check(`${name}: and says why it was left`, logged(daemon, line));
+    fs.rmSync(BLIND);
+    await stop(daemon);
+    reap(s);
+  }
+  const dir = blindDir(5);
+  daemon = await launch({ sessions: dir });
+  const unseen = await session(PORT, dir);
+  await stop(daemon);
+  process.kill(unseen.supervisor, "SIGKILL");
+  await sleep(300);
+  fs.writeFileSync(BLIND, "3");
+  daemon = await launch({ sessions: dir });
+  allGone("supervisor dead, a few looks fail", unseen);
+  fs.rmSync(BLIND);
+  reap(unseen);
+  await stop(daemon);
 } catch (err) {
   console.error(err);
   failures++;
 } finally {
   if (fs.existsSync(HOLD)) fs.rmSync(HOLD);
   if (fs.existsSync(NOKILL)) fs.rmSync(NOKILL);
+  if (fs.existsSync(BLIND)) fs.rmSync(BLIND);
   stub.closeAllConnections();
   stub.close();
   for (const daemon of daemons) await stop(daemon, "SIGKILL");

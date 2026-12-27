@@ -3423,7 +3423,8 @@ carry the dead session's `DRYDOCK_SESSION_ID`. A supervisor lost while the
 daemon is up is stopped before the ending is announced, and announced once,
 through kills, shutdowns and stops that cannot be confirmed. A stop that stalls
 still sends SIGKILL, one failed look at `/proc` does not end it, and every stop
-answers (DRY-143). Starts its own daemons on :4730 (`PORT` overrides) and the
+answers; a boot whose looks for a supervisor fail neither skips the session nor
+takes it for dead (DRY-143). Starts its own daemons on :4730 (`PORT` overrides) and the
 port after it, and a stub tracker on the one after that, and refuses to start if
 any of the three is taken. Linux only, no CLI, real tracker or browser. Run it when
 touching `daemon/src/supervisor/stop.ts`, `SupervisorLink.start` or `recover`,
@@ -3433,7 +3434,7 @@ or `SessionManager.reconcile`.
 (cd daemon && node --import tsx ../scripts/verify/confirmed-stop.mts)
 ```
 
-**103 passed**, in about two minutes. A loaded machine can be slow to start an
+**124 passed**, in a little over two minutes. A loaded machine can be slow to start an
 agent, so the daemons wait 30 s for a supervisor except where a check needs the
 timeout. A failed section prints what the daemons logged about its sessions, and
 a failed run keeps their logs (`KEEP=1` keeps everything).
@@ -3452,20 +3453,33 @@ docker run --rm --init --network none --user "$(id -u):$(id -g)" \
 
 ### Making sure this one still discriminates
 
-`DAEMON_ROOT` against `831ad58`, before DRY-143: **92 passed, 11 failed**, all in
-section 6. Mutations of DRY-143's part of `stop.ts`, one at a time:
+`DAEMON_ROOT` against `831ad58`, before DRY-143: **99 passed, 25 failed**, in
+sections 6 and 14. Against `3b39dcb`, its first cut: **111 passed, 13 failed**.
+Mutations of DRY-143's code, one at a time (counted before the last check was
+added, except "a look that worked clears nothing" and "the wait at boot takes
+unknown for none"):
 
 | mutation | fails |
 |---|---|
-| the wait counted from the start again | 2 |
-| gives up before signalling | 18 |
-| may give up on a look that found nothing | 1 |
-| the wait starts only once a signal gets through | 12 |
-| never gives up on survivors | 12 |
-| a failed look ends the stop | 5 |
+| the wait counted from the start again | 4 |
+| gives up before signalling | 23 |
+| may give up on a look that found nothing | 2 |
+| the wait starts only once a signal gets through | 14 |
+| never gives up on survivors | 14 |
+| a failed look ends the stop | 10 |
 | a failed look keeps the count of empty ones | 2 |
 | the wait ignores the first failed look | 1 |
 | failing looks never end the stop | 4 |
+| a look that worked clears nothing | 1 |
+| no extra look once past the deadline | 1 |
+| `supervisorPids` looks once | 4 |
+| `supervisorPids` answers none when it cannot look | 1 |
+| the wait at boot takes unknown for none | 1 |
+| boot stops a listened session it cannot look for | 1 |
+
+Under load, in containers of 1.5 to 3 CPUs running 6 to 24 busy loops beside the
+harness: 12 of 12 runs **124 passed**. The same loop failed 6 of 20 before
+DRY-143 gave supervisors 30 s to start.
 
 The rest was measured with DRY-127's harness, of 87 checks.
 
