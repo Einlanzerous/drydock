@@ -3213,7 +3213,7 @@ Broken copies as above. Failures, the same in all five runs except where noted:
 | no default reason is given | 3 |
 | a half-sent body is acted on | 12 |
 
-## A `ddstart_` credential is refused (DRY-138)
+## A `ddstart_` credential not on file is refused (DRY-138)
 
 `start-prefix.mts` asks every route in `server.ts`, and an upgrade on each, with a
 `ddstart_` credential that is on no file, in the header and in the URL: with no
@@ -3509,7 +3509,7 @@ first and added to a list: **86 passed, 8 failed**.
 `server.ts` and each auth mode; that repeated, simultaneous and interrupted
 starts put one agent on a ticket; every refusal; the limit; and a daemon killed
 at each step of a start. Its own stand-ins for `claude`, Switchyard and `ssh`,
-real git. Daemons on :4500-4502 (`PORT` moves them), Linux only, about four
+real git. Daemons on :4500-4502 (`PORT` moves them), Linux only, about five
 minutes. `ONLY=a,b` runs some sections. The request and response examples it
 checks are in `ticket-runs-examples/`.
 
@@ -3528,12 +3528,14 @@ docker run --rm --init --network container:dry139-pg --user "$(id -u):$(id -g)" 
 docker rm -f dry139-pg
 ```
 
-**280 passed**, with the database.
+**295 passed**, with the database.
 
 ### Making sure this one still discriminates
 
-`DAEMON_ROOT` against the unpatched daemon (`831ad58`): **31 passed, 206
-failed** (sections stop early, so the total is smaller). One mutation of
+`DAEMON_ROOT` against the unpatched daemon (`831ad58`): **32 passed, 215
+failed** (sections stop early, so the total is smaller). Against the first cut
+(`3107a2d`): **290 passed, 5 failed**, the four held pipes and the tool call of a
+run that could not be stopped. One mutation of
 `ticket-runs.ts` at a time, in a copy of the tree:
 
 | mutation | fails |
@@ -3542,7 +3544,9 @@ failed** (sections stop early, so the total is smaller). One mutation of
 | starts on one ticket do not queue | 1 |
 | no second look for company before the spawn | 2 |
 | the place under the limit is not taken in the same step as the count | 3 |
-| `refused` without confirming the agent stopped | 11 |
+| `refused` without confirming the agent stopped | 14 |
+| a run that could not be stopped is not refused its calls | 1 |
+| the permission mode a hook names is not checked | 5 |
 
 The installed CLI is not part of the harness. That 2.1.358 sends
 `UserPromptSubmit` for the prompt the daemon types was checked once by hand, with

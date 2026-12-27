@@ -231,6 +231,9 @@ const health = new Health({
   idleExit,
 });
 
+/** What an agent is told while its start is being given up (DRY-139). */
+const RUN_STOPPING = "Drydock is stopping this run, which failed to start";
+
 /**
  * Tools `acceptEdits` waves through (DRY-49).
  *
@@ -241,8 +244,6 @@ const health = new Health({
  * Bash and WebFetch still gate, which is the point of picking this over `auto`:
  * the tools that reach OUT of the worktree still stop.
  */
-const NOT_IN_AUTO = "Drydock is stopping this run: the CLI is not in auto mode";
-
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 
 /**
@@ -1750,7 +1751,7 @@ const server = http.createServer(async (req, res) => {
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
             permissionDecision: "deny",
-            permissionDecisionReason: NOT_IN_AUTO,
+            permissionDecisionReason: RUN_STOPPING,
           },
         });
       }
@@ -1863,7 +1864,7 @@ const server = http.createServer(async (req, res) => {
           res,
           200,
           pathname === "/hook/permissionrequest"
-            ? { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: NOT_IN_AUTO } } }
+            ? { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: RUN_STOPPING } } }
             : {},
         );
       }
@@ -1949,7 +1950,7 @@ const server = http.createServer(async (req, res) => {
       noteFromHook(session, body);
       if (!held) return send(res, 200, {});
       await held;
-      return send(res, 200, { decision: "block", reason: NOT_IN_AUTO });
+      return send(res, 200, { decision: "block", reason: RUN_STOPPING });
     }
 
     // --- Stop hook endpoint (DRY-18 "your turn" indicator) ---

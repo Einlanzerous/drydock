@@ -25,6 +25,7 @@ import { type ChildProcess, execFileSync } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import { createRequire } from "node:module";
 import * as path from "node:path";
 import {
   check,
@@ -68,6 +69,8 @@ const HOLD_FETCH = `${VERIFY}/hold-fetch`;
 const HOLD_CHECKOUT = `${VERIFY}/hold-checkout`;
 const HOLD_LISTEN = `${VERIFY}/hold-listen`;
 const NOKILL = `${VERIFY}/nokill`;
+const LINGER = `${VERIFY}/linger`;
+const SHORT_CHECKOUT = `${VERIFY}/short-checkout`;
 const AGENT_MODE = `${VERIFY}/agent-mode`;
 for (const dir of [RAN, ORIGINS, REPOS, HOME]) fs.mkdirSync(dir, { recursive: true });
 
@@ -92,14 +95,17 @@ if (mode === "deaf") for (const s of ["SIGHUP", "SIGTERM", "SIGINT"]) process.on
 const settings = JSON.parse(fs.readFileSync(args[args.indexOf("--settings") + 1], "utf8"));
 const hook = (event, extra) => {
   const command = settings.hooks[event]?.[0]?.hooks[0].command;
-  if (!command) return note(".nohook", event);
+  if (!command) return Promise.resolve(note(".nohook", event));
   const child = cp.spawn("sh", ["-c", command], { stdio: ["pipe", "pipe", "inherit"] });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
-  child.on("close", () => note(".answer", out));
   child.stdin.end(JSON.stringify({ hook_event_name: event, session_id: "cli-" + id, ...extra }));
+  return new Promise((r) => child.on("close", () => r(note(".answer", out))));
 };
 let typed = "", done = false;
+let sessionStarted;
+const started = new Promise((r) => (sessionStarted = r));
+if (mode === "slowstart") setTimeout(() => hook("SessionStart", {}).then(sessionStarted), 2500);
 process.stdin.setRawMode(true);
 process.stdin.on("data", (d) => {
   typed += d;
@@ -110,6 +116,11 @@ process.stdin.on("data", (d) => {
   if (mode === "confirm") submit("auto");
   if (mode === "slow") setTimeout(() => submit("auto"), 2000);
   if (mode === "manual") submit("default");
+  // The report is lost, and the next thing heard names the wrong mode.
+  if (mode === "manual-tool") hook("PreToolUse", { permission_mode: "default", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "toolu_1" });
+  if (mode === "manual-turn") hook("Stop", { permission_mode: "default" });
+  // As the CLI does: what was typed waits for the session-start hook.
+  if (mode === "slowstart") started.then(() => submit("auto"));
   if (mode === "nomode") submit(undefined);
   if (mode === "tool") hook("PreToolUse", { permission_mode: "auto", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "toolu_1" });
   if (mode === "turn") hook("Stop", { permission_mode: "auto" });
@@ -124,6 +135,7 @@ fs.writeFileSync(
   `${VERIFY}/bin/fake-ssh`,
   `#!/bin/sh
 for a; do last=$a; done
+[ -e ${LINGER} ] && setsid sleep 45 </dev/null >/dev/null &
 while [ -e ${HOLD_FETCH} ]; do sleep 0.05; done
 exec sh -c "$last"
 `,
@@ -142,6 +154,10 @@ if (process.argv[1]?.includes("supervisor/main")) {
     return this;
   };
 } else {
+  // The checkout's deadline is five minutes; nothing else waits exactly that.
+  const later = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...rest) =>
+    later(fn, ms === 5 * 60 * 1000 && fs.existsSync(${JSON.stringify(SHORT_CHECKOUT)}) ? 3000 : ms, ...rest);
   const kill = process.kill.bind(process);
   process.kill = (pid, signal) => {
     if ((signal === "SIGTERM" || signal === "SIGKILL") && fs.existsSync(${JSON.stringify(NOKILL)})) {
@@ -456,7 +472,7 @@ async function section(
   } catch (err) {
     check("the section ran to its end", false, String(err).slice(0, 300));
   } finally {
-    for (const f of [HOLD_FETCH, HOLD_CHECKOUT, HOLD_LISTEN, NOKILL]) drop(f);
+    for (const f of [HOLD_FETCH, HOLD_CHECKOUT, HOLD_LISTEN, NOKILL, LINGER, SHORT_CHECKOUT]) drop(f);
     trackerMode = "up";
     for (const res of hung.splice(0)) res.destroy();
     for (const d of [...daemons]) await stop(d);
@@ -612,6 +628,22 @@ async function refusedForOwner(rig: Rig, what: string): Promise<void> {
   check("and the preview says so", code(p) === "no_owner", show(p));
 }
 
+/** The accounts table gone from under a running daemon. */
+async function accountsUnreachable(rig: Rig): Promise<void> {
+  const { Client: Database } = createRequire(`${ROOT}/daemon/package.json`)("pg") as {
+    Client: new (o: { connectionString?: string }) => { connect(): Promise<void>; query(q: string): Promise<unknown>; end(): Promise<void> };
+  };
+  const db = new Database({ connectionString: rig.extra.DRYDOCK_DATABASE_URL });
+  await db.connect();
+  await db.query("alter table users rename to users_away");
+  await db.end();
+  const before = ran().length;
+  const got = await begin(rig, ticket());
+  check("accounts unreachable: refused as accounts_unavailable", refusedWith(got, "accounts_unavailable") && ran().length === before, show(got));
+  const p = await preview(rig, ticket());
+  check("and the preview says so", code(p) === "accounts_unavailable", show(p));
+}
+
 async function accountsOwned(rig: Rig): Promise<void> {
   const { c } = rig;
   const got = await begin(rig, ticket());
@@ -662,6 +694,7 @@ else {
     DRYDOCK_TICKET_RUN_OWNER: "nobody-here",
   });
   await section("accounts-owned", { auth: "multi", db: true }, accountsOwned, { DRYDOCK_TICKET_RUN_OWNER: "owner" });
+  await section("accounts-unreachable", { auth: "multi", db: true }, accountsUnreachable, { DRYDOCK_TICKET_RUN_OWNER: "owner" });
 }
 
 await section("fields", { auth: "single" }, async (rig) => {
@@ -1070,6 +1103,9 @@ await section("rows", { auth: "single" }, async (rig) => {
   const answer = file(`${RAN}/${sessionOf(manual.body.run_id)}.answer`);
   check("its prompt hook got no leave to go on", answer.trim() !== "{}", answer);
   await row("confirm", "it confirms", "started");
+  await row("slowstart", "a slow session-start hook holds the prompt", "started");
+  await row("manual-tool", "the report is lost and a tool call names manual", "auto_unavailable");
+  await row("manual-turn", "the report is lost and the end of a turn names manual", "auto_unavailable");
 
   // A tool call in the wrong mode is held and refused.
   agentMode("silent");
@@ -1186,6 +1222,7 @@ await section("unstopped", { auth: "single" }, async (rig) => {
   await until(() => agentOf(sessionOf(body.run_id)), 10_000);
   await sleep(300);
   id = sessionOf(body.run_id);
+  const headers = rig.c.hookHeaders(id);
   touch(NOKILL);
   endSupervisor(id);
   await pending;
@@ -1197,10 +1234,79 @@ await section("unstopped", { auth: "single" }, async (rig) => {
   check("a second run on that ticket is refused", refusedWith(second, "session_live"), show(second));
   const over = await takeOver(rig, id);
   check("and it cannot be taken over", over.status === 409 || over.status === 404, show(over));
+  // It is still running, so what it asks is refused: no gate for anyone to allow.
+  const call = await rig.c
+    .call("POST", "/hook/pretooluse", undefined, { permission_mode: "default", tool_name: "Bash", tool_input: { command: "true" } }, headers, 5_000)
+    .catch((err: unknown) => ({ raw: String(err) }));
+  check("and its tool calls are refused", call.raw.includes('"deny"'), call.raw.slice(0, 200));
   drop(NOKILL);
   end = await settled(rig, body.run_id, 20_000);
   check("once it can be stopped it is, and the run refused", end.json.state === "refused" && processesOf(id).length === 0, show(end));
 });
+
+/** git's pipes held open by something a hook or helper left behind. */
+await section("lingering", { auth: "single" }, async (rig) => {
+  const timed = async (body: ReturnType<typeof prepared>): Promise<{ end: Answer; took: number }> => {
+    const from = Date.now();
+    await post(rig, body);
+    const end = await settled(rig, body.run_id, 25_000);
+    return { end, took: Date.now() - from };
+  };
+  const quick = async (what: string): Promise<void> => {
+    const { end, took } = await timed(prepared(ticket()));
+    check(`${what}: the run starts, without waiting for it`, end.json.state === "started" && took < 10_000, `${took}ms ${show(end)}`);
+    if (end.json.session_id) await kill(rig, end.json.session_id);
+  };
+  const givenUp = async (what: string, want: string, holds: string[]): Promise<void> => {
+    const key = ticket();
+    holds.forEach(touch);
+    const { end, took } = await timed(prepared(key));
+    check(`${what}: refused as ${want} at its deadline`, refusedWith(end, want) && took < 20_000, `${took}ms ${show(end)}`);
+    holds.forEach(drop);
+    check(`${what}: no worktree is left unfinished`, Boolean(await until(() => !fs.existsSync(worktreeOf(key)), 15_000)));
+    const again = await timed(prepared(key));
+    check(`${what}: the ticket is free again`, again.end.json.state === "started", show(again.end));
+    if (again.end.json.session_id) await kill(rig, again.end.json.session_id);
+  };
+
+  touch(LINGER);
+  await quick("ssh leaves a process behind");
+  drop(LINGER);
+  await givenUp("a hung fetch that left one", "fetch_failed", [LINGER, HOLD_FETCH]);
+
+  const hook = `${app.dir}/.git/hooks/post-checkout`;
+  fs.writeFileSync(
+    hook,
+    `#!/bin/sh\n[ -e ${LINGER} ] && setsid sleep 45 &\nwhile [ -e ${HOLD_CHECKOUT} ]; do sleep 0.05; done\n`,
+    { mode: 0o755 },
+  );
+  touch(LINGER);
+  await quick("a checkout hook leaves a process behind");
+  drop(LINGER);
+  await givenUp("a hung checkout that left one", "worktree_failed", [LINGER, HOLD_CHECKOUT, SHORT_CHECKOUT]);
+  fs.rmSync(hook);
+});
+
+// No tracker today has both review modes and no runs, so make one: a copy of
+// the daemon whose Switchyard provider cannot be asked about a claim.
+if (!ONLY || ONLY.includes("no-claims")) {
+  const copy = `${VERIFY}/no-claims`;
+  fs.cpSync(`${ROOT}/daemon/src`, `${copy}/daemon/src`, { recursive: true });
+  for (const f of ["package.json", "daemon/package.json", "daemon/tsconfig.json", "tsconfig.base.json"]) {
+    if (fs.existsSync(`${ROOT}/${f}`)) fs.copyFileSync(`${ROOT}/${f}`, `${copy}/${f}`);
+  }
+  for (const f of ["node_modules", "daemon/node_modules"]) fs.symlinkSync(`${ROOT}/${f}`, `${copy}/${f}`);
+  const provider = `${copy}/daemon/src/tracker/switchyard.ts`;
+  fs.writeFileSync(provider, fs.readFileSync(provider, "utf8").replace("async claim(", "async unasked("));
+  await section("no-claims", { auth: "single" }, async (rig) => {
+    await stop(rig.daemon);
+    await start(copy, PORT, rig.extra);
+    const login = new Client(PORT, rig.c.owner);
+    const before = ran().length;
+    const got = await post({ ...rig, c: login }, prepared(ticket()));
+    check("a tracker with no runs: refused as claim_unsupported", refusedWith(got, "claim_unsupported") && ran().length === before, show(got));
+  });
+}
 
 /** Kill the daemon at each step of a start, and see what comes back. */
 await section("crashes", { auth: "single" }, async (first) => {

@@ -14,6 +14,8 @@ const FETCH_TIMEOUT_MS = 10 * 1000;
 /** A checkout of a large repo, its post-checkout hook included. */
 const CHECKOUT_TIMEOUT_MS = 5 * 60 * 1000;
 const LOCAL_TIMEOUT_MS = 60 * 1000;
+/** For the last of git's output, once git itself has exited. */
+const DRAIN_MS = 1000;
 
 /** Nobody is there to type a password, so git must fail rather than ask. */
 const gitEnv = (): NodeJS.ProcessEnv => ({
@@ -33,6 +35,10 @@ const redact = (text: string): string => text.replace(/\/\/[^/@\s]+@/g, "//").sl
 /**
  * Run git without blocking. Detached, which gives it a session with no terminal
  * for ssh to prompt on, and a process group to kill whole at the deadline.
+ *
+ * Neither the deadline nor the answer waits for the pipes to close: whatever a
+ * hook or helper leaves behind in a session of its own holds them open for as
+ * long as it lives, and the group kill does not reach it.
  */
 function git(cwd: string, args: string[], timeoutMs = LOCAL_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -44,27 +50,37 @@ function git(cwd: string, args: string[], timeoutMs = LOCAL_TIMEOUT_MS): Promise
     });
     let out = "";
     let err = "";
-    let late = false;
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
-    const timer = setTimeout(() => {
-      late = true;
+    let settled = false;
+    let drain: NodeJS.Timeout | undefined;
+    const settle = (failure?: string): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      clearTimeout(drain);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      if (failure === undefined) resolve(out.trim());
+      else reject(new GitFailed(`git ${args[0]}: ${failure}`));
+    };
+    const ended = (code: number | null): void =>
+      settle(code === 0 ? undefined : redact(err.trim()) || `exit ${code}`);
+    const deadline = setTimeout(() => {
       try {
         process.kill(-child.pid!, "SIGKILL");
       } catch {
         /* already gone */
       }
+      // git may not be gone yet; addStillRunning() is what guards its folder.
+      settle(`timed out after ${timeoutMs}ms`);
     }, timeoutMs);
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(new GitFailed(`git ${args[0]}: ${e.message}`));
+    child.on("error", (e) => settle(e.message));
+    child.on("exit", (code) => {
+      clearTimeout(deadline);
+      drain = setTimeout(() => ended(code), DRAIN_MS);
     });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0 && !late) return resolve(out.trim());
-      const why = late ? `timed out after ${timeoutMs}ms` : redact(err.trim()) || `exit ${code}`;
-      reject(new GitFailed(`git ${args[0]}: ${why}`));
-    });
+    child.on("close", ended);
   });
 }
 

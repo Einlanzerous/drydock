@@ -624,7 +624,9 @@ export class TicketRuns {
     const run = this.runFor(session.id);
     if (!run) return undefined;
     if (run.stopping) return run.stopping;
-    if (run.record.state !== "starting" || run.stuck) return undefined;
+    // A stop that failed is to be tried again; its agent does nothing meanwhile.
+    if (run.stuck) return Promise.resolve(false);
+    if (run.record.state !== "starting") return undefined;
     const { permission_mode: mode, agent_id } = (body ?? {}) as { permission_mode?: unknown; agent_id?: unknown };
     // A subagent has a mode of its own, and one without a mode tells us nothing.
     if (agent_id !== undefined || typeof mode !== "string") return undefined;
