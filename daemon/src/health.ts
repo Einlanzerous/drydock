@@ -376,6 +376,8 @@ export function watchTracker(inner: TrackerProvider, watch = trackerWatch): Trac
     // time while everything else works, and a beat a minute that does land would
     // clear a failing ticket list off /healthz.
     ...(inner.presence ? { presence: inner.presence.bind(inner) } : {}),
+    // Not recorded either (DRY-139): a refused start says what went wrong.
+    ...(inner.claim ? { claim: inner.claim.bind(inner) } : {}),
   };
 }
 

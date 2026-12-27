@@ -1071,6 +1071,9 @@ export class PtySession {
     this.initialTimer.unref?.();
   }
 
+  /** When an unattended run's prompt was typed and Return pressed (DRY-139). */
+  promptSubmittedAt?: number;
+
   private flushInitialInput(): void {
     const text = this.initialInput;
     if (!text || this.status !== "running") return;
@@ -1108,7 +1111,9 @@ export class PtySession {
     // which surface asked.
     if (!this.autonomous) return;
     const submit = setTimeout(() => {
-      if (this.status === "running") this.link?.write("\r");
+      if (this.status !== "running") return;
+      this.link?.write("\r");
+      this.promptSubmittedAt = Date.now();
     }, 400);
     submit.unref?.();
   }
@@ -1305,7 +1310,7 @@ export class PtySession {
   }
 
   /** The last thing the process printed — the failed card's one line of triage. */
-  private lastOutputLine(): string | undefined {
+  lastOutputLine(): string | undefined {
     const lines = this.transcript().split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i].trim();

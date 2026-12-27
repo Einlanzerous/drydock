@@ -183,6 +183,27 @@ export async function supervisorPids(id: string): Promise<number[] | undefined> 
   }
 }
 
+/**
+ * Which of these sessions have any process running (DRY-139)? Unlike
+ * `membersOf` this leaves nobody out: a daemon running inside one of them is as
+ * good a sign of life as any. Undefined where there is no /proc to ask, or
+ * the look threw (DRY-143): that is not "none". Synchronous, and never throws.
+ */
+export function liveSessions(ids: ReadonlySet<string>): Set<string> | undefined {
+  if (process.platform !== "linux") return undefined;
+  const live = new Set<string>();
+  try {
+    for (const proc of snapshot().values()) {
+      const id = proc.supervisor?.id ?? sessionEnv(proc.pid);
+      if (id !== undefined && ids.has(id)) live.add(id);
+    }
+  } catch (err) {
+    log.warn("could not look for running sessions", { err: String(err) });
+    return undefined;
+  }
+  return live;
+}
+
 function sameDir(a: string, b: string): boolean {
   try {
     return fs.realpathSync(a) === fs.realpathSync(b);

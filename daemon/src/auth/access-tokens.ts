@@ -31,8 +31,10 @@ interface Holder<A extends Audience> {
 export type Reader = Holder<"read">;
 /** May answer a waiting gate on one, and nothing else (DRY-109). */
 export type Answerer = Holder<"answer">;
+/** May start a ticket's run and look it up, and nothing else (DRY-139). */
+export type Starter = Holder<"start">;
 /** A union, so handing one kind's code the other kind does not compile. */
-export type TokenHolder = Reader | Answerer;
+export type TokenHolder = Reader | Answerer | Starter;
 
 export class AccessTokens {
   private readonly file = expandHome(CONFIG.auth.accessTokensFile);
@@ -78,6 +80,7 @@ export class AccessTokens {
       file: this.file,
       read: list("read"),
       answer: list("answer"),
+      start: list("start"),
     });
     if (AUDIENCES.some((audience) => this.names(audience).length > 0) && !CONFIG.auth.enabled) {
       log.warn(

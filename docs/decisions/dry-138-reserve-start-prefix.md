@@ -1,5 +1,10 @@
 # `ddstart_` is refused before it exists (DRY-138)
 
+> **Superseded by DRY-139**, which added the token: see
+> [dry-111-start-token.md](dry-111-start-token.md). `ddstart_` is now an audience,
+> `access-token.mts` issues one, and a record on file is honoured. What follows
+> is still true only of a `ddstart_` credential that is not on file.
+
 Step 1 of DRY-111's plan. A daemon with auth off treats a credential it does not
 recognise as the owner, so the prefix of the coming `start` token is reserved and
 released ahead of the token. Every `ddstart_` credential, in the header or in

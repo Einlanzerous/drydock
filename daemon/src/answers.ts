@@ -115,7 +115,7 @@ type Body = { text: string } | { tooLarge: true };
  * oversized one is read to its end and dropped as it arrives:
  * stopping early resets the connection, and the caller never sees the 413.
  */
-function readBody(req: http.IncomingMessage): Promise<Body | null> {
+export function readBody(req: http.IncomingMessage): Promise<Body | null> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let total = 0;

@@ -7,8 +7,9 @@
 // anywhere in this file: with auth off, or one account, `ownedBy` is true of
 // everybody, so a reader must never be a thing that question can be asked about.
 //
-// This is the way in for EVERY access token. One that answers gates (DRY-109) is
-// told apart here and handed to answers.ts, and never reaches a reader's routes.
+// This is the way in for EVERY access token. One that answers gates (DRY-109) or
+// starts a ticket's run (DRY-139) is told apart here and handed to answers.ts or
+// ticket-runs.ts, and never reaches a reader's routes.
 import type * as http from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -23,6 +24,7 @@ import { describe, log } from "./log.js";
 import type { SessionManager } from "./manager.js";
 import type { EventMessage, ReaderSessionInfo } from "./protocol.js";
 import type { PtySession } from "./session.js";
+import type { TicketRuns } from "./ticket-runs.js";
 import { transcriptBody } from "./transcript-body.js";
 import { keepAlive } from "./ws-ping.js";
 
@@ -105,6 +107,7 @@ export class Readers {
   constructor(
     private readonly manager: SessionManager,
     private readonly tokens: AccessTokens,
+    private readonly starts: TicketRuns,
     private readonly send: Send,
     private readonly refuseUpgrade: RefuseUpgrade,
   ) {
@@ -135,6 +138,8 @@ export class Readers {
       this.answers.route(caller, req, res, url.pathname);
     } else if (caller !== "bad" && caller.audience === "read") {
       this.route(caller, req, res, url.pathname);
+    } else if (caller !== "bad" && caller.audience === "start") {
+      this.starts.route(caller, req, res, url, this.refusals);
     } else {
       this.refusals.note(null, req.method, url.pathname, 401);
       this.send(res, 401, { error: BAD_TOKEN });

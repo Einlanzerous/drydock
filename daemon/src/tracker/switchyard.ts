@@ -118,6 +118,9 @@ const MAX_ANCESTOR_HOPS = 2;
  */
 const ANCESTRY_TIMEOUT_MS = 6_000;
 
+/** For the three reads behind `claim`, together (DRY-139). */
+const CLAIM_TIMEOUT_MS = 10 * 1000;
+
 /**
  * Switchyard's `type` is a validated enum — `spike|task|bug|epic|subtask`, from
  * the API's own schema — so this is an exact match, not the case-insensitive
@@ -660,6 +663,31 @@ export class SwitchyardProvider implements TrackerProvider {
       method: "POST",
       body: JSON.stringify({ status: to }),
     });
+  }
+
+  /**
+   * Every field has to say so positively: one that is missing reads as "not
+   * claimed", so an answer of an unexpected shape never starts an agent.
+   */
+  async claim(key: string, runId: string): Promise<{ claimed: true } | { claimed: false; why: string }> {
+    const signal = AbortSignal.timeout(CLAIM_TIMEOUT_MS);
+    const no = (why: string) => ({ claimed: false as const, why });
+    let run: { id?: string; ticket_id?: string; agent_id?: string; session_ref?: unknown; ended_at?: unknown };
+    try {
+      run = await this.req(`/v1/runs/${encodeURIComponent(runId)}`, { signal });
+    } catch (err) {
+      if (err instanceof TrackerHttpError && err.status === 404) return no("the tracker has no such run");
+      throw err;
+    }
+    const [ticket, me] = await Promise.all([
+      this.req(`/v1/tickets/${encodeURIComponent(key)}`, { signal }),
+      this.req(`/v1/users/me`, { signal }),
+    ]);
+    if (!ticket?.id || run?.ticket_id !== ticket.id) return no("the run is for another ticket");
+    if (run.ended_at !== null) return no("the run has ended");
+    if (run.session_ref !== null) return no("the run already has a session");
+    if (!me?.id || run.agent_id !== me.id) return no("the run belongs to another agent");
+    return { claimed: true };
   }
 
   async presence(key: string, report: PresenceReport, timeoutMs: number): Promise<void> {

@@ -34,6 +34,7 @@ import type { ClientMessage, EventMessage, SessionVisibility } from "./protocol.
 import { AccessTokens } from "./auth/access-tokens.js";
 import { Auth, BadRequest, NotSupported, type Identity } from "./auth/index.js";
 import { Readers } from "./reader.js";
+import { TicketRuns } from "./ticket-runs.js";
 import { thisMachine } from "./local-peer.js";
 import { keepAlive } from "./ws-ping.js";
 import { createTracker, trackerInfo } from "./tracker/index.js";
@@ -64,7 +65,15 @@ auth.useSessions({
 });
 // Callers that are not a person: tokens that may only watch (DRY-106).
 const accessTokens = new AccessTokens();
-const readers = new Readers(manager, accessTokens, send, answerUpgrade);
+// Ticket runs started with a start token (DRY-139).
+const ticketRuns = new TicketRuns({
+  manager,
+  tracker,
+  tokens: accessTokens,
+  send,
+  accountByName: (name) => auth.accountByName(name),
+});
+const readers = new Readers(manager, accessTokens, ticketRuns, send, answerUpgrade);
 // The sidebar's pull, cached and coalesced (DRY-72). One per daemon, keyed by
 // query, so every browser tab on the same scope shares one fan-out at the
 // tracker instead of each paying for its own.
@@ -146,7 +155,9 @@ const reaper = new WorktreeReaper({
   // fell back to the plain repo cwd (the DRY-15 catch) records only the latter.
   inUse: (wtPath) =>
     manager.list().some((s) => samePath(s.worktree, wtPath) || samePath(s.cwd, wtPath)) ||
-    occupiedDirs().some((dir) => samePath(dir, wtPath)),
+    occupiedDirs().some((dir) => samePath(dir, wtPath)) ||
+    // Git may still be writing into it (DRY-139).
+    ticketRuns.unfinished(wtPath),
   ticketDone: async (key) => {
     try {
       const ticket = await tracker.getTicket(key);
@@ -226,6 +237,9 @@ const health = new Health({
   trackerId: tracker.id,
   idleExit,
 });
+
+/** What an agent is told while its start is being given up (DRY-139). */
+const RUN_STOPPING = "Drydock is stopping this run, which failed to start";
 
 /**
  * Tools `acceptEdits` waves through (DRY-49).
@@ -690,6 +704,17 @@ const server = http.createServer(async (req, res) => {
     // except the hooks, which never read it.
     const me = (): Identity => who!;
 
+    // --- Ticket runs (DRY-139) ----------------------------------------------
+    // A start token is answered in reader.ts and never gets here. Nobody else
+    // may use these: a person starts a run with POST /api/sessions.
+    if (
+      pathname === "/api/ticket-runs" ||
+      pathname === "/api/ticket-runs/preview" ||
+      pathname.match(/^\/api\/ticket-runs\/([^/]+)$/)
+    ) {
+      return send(res, 403, { error: "these routes are for a start token" });
+    }
+
     /** A short-lived credential for the transports that can't carry a header. */
     if (pathname === "/api/auth/stream-token" && req.method === "POST") {
       return send(res, 200, { token: auth.streamToken(me()), expiresInMs: 60_000 });
@@ -1064,7 +1089,11 @@ const server = http.createServer(async (req, res) => {
           error: "only {autonomous:false} is supported — a session cannot be made autonomous",
         });
       }
+      if (ticketRuns.isStopping(session.id)) {
+        return send(res, 409, { error: "this run failed to start and is being stopped" });
+      }
       session.takeOver();
+      ticketRuns.takenOver(session.id);
       return send(res, 200, { session: session.info() });
     }
 
@@ -1171,6 +1200,13 @@ const server = http.createServer(async (req, res) => {
         typeof body.companionOf === "string" && manager.get(body.companionOf)?.ownedBy(me().id)
           ? body.companionOf
           : undefined;
+
+      // A worktree git has not finished making is not one to work in (DRY-139).
+      const planned = ticket && cwd && body.worktree !== false ? planWorktree(cwd, ticket) : null;
+      const asked = typeof body.worktree === "string" ? expandHome(body.worktree) : planned?.path;
+      if (ticketRuns.unfinished(asked) || ticketRuns.unfinished(cwd)) {
+        return send(res, 409, { error: "this ticket's worktree is still being made — try again shortly" });
+      }
 
       // Worktree isolation (DRY-15). A ticket-bound spawn in a git repo runs in
       // its own worktree/branch unless the client opts out (`worktree: false`)
@@ -1746,6 +1782,18 @@ const server = http.createServer(async (req, res) => {
         log.warn("hook rejected — wrong or missing session key", { id: session.id });
         return send(res, 401, { error: "bad session key" });
       }
+      // As on the other hooks below (DRY-139).
+      const held = ticketRuns.signal(session, body);
+      if (held) {
+        await held;
+        return send(res, 200, {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: RUN_STOPPING,
+          },
+        });
+      }
       // PreToolUse fires in *every* permission mode. In a hands-off one there is
       // no gate to raise, but the answer is NOT moot: an `allow` from a settings
       // file hook skips `auto`'s classifier, and runs what `dontAsk` would have
@@ -1846,6 +1894,19 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, {});
       }
+      // A run still starting, in a mode it may not have (DRY-139): no answer
+      // until it has been stopped, and then only a refusal.
+      const held = ticketRuns.signal(session, body);
+      if (held) {
+        await held;
+        return send(
+          res,
+          200,
+          pathname === "/hook/permissionrequest"
+            ? { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: RUN_STOPPING } } }
+            : {},
+        );
+      }
       const tool = body.tool_name ?? "unknown";
       const input = body.tool_input ?? {};
       // `auto` blocked the call, on its classifier's word or because its own
@@ -1904,6 +1965,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req).catch(() => ({}));
       const session = await manager.whenRegistered(sessionId);
       if (session && hookAuthorized(session, req) && typeof body?.tool_name === "string") {
+        await ticketRuns.signal(session, body);
         session.noteActivity(body.tool_name, body.tool_input ?? {});
         session.noteToolCall(body.tool_name, body.tool_input, body.tool_use_id, "ungated");
         noteFromHook(session, body);
@@ -1913,6 +1975,21 @@ const server = http.createServer(async (req, res) => {
       // failure in the agent's transcript for a cosmetic write we simply
       // declined to make.
       return send(res, 200, {});
+    }
+
+    // --- UserPromptSubmit hook endpoint (DRY-139) ---
+    // The first sign that a started run's agent has its prompt. `{}` unless the
+    // CLI is in a mode the run may not have, which blocks the prompt.
+    if (pathname === "/hook/promptsubmit" && req.method === "POST") {
+      const sessionId = (req.headers["x-drydock-session"] as string | undefined) ?? "";
+      const body = await readJson(req).catch(() => ({}));
+      const session = await manager.whenRegistered(sessionId);
+      if (!session || !hookAuthorized(session, req)) return send(res, 200, {});
+      const held = ticketRuns.signal(session, body);
+      noteFromHook(session, body);
+      if (!held) return send(res, 200, {});
+      await held;
+      return send(res, 200, { decision: "block", reason: RUN_STOPPING });
     }
 
     // --- Stop hook endpoint (DRY-18 "your turn" indicator) ---
@@ -1928,6 +2005,7 @@ const server = http.createServer(async (req, res) => {
       if (session && hookAuthorized(session, req)) {
         // The turn is over, so no call of it is left to be asked about.
         session.preAnswers.clear();
+        await ticketRuns.signal(session, body);
         session.markIdle();
         noteFromHook(session, body);
       }
@@ -2264,7 +2342,10 @@ server.on("error", (err: Error & { code?: string }) => {
 // already includes everything that was adopted — reconciling afterwards would
 // give every reload a window in which the desk correctly reports no sessions
 // and the shell reconciles away the windows for agents that are alive.
-await manager.reconcile();
+// The run records first: a session whose start was interrupted is theirs to
+// stop, not the manager's to adopt (DRY-139).
+await manager.reconcile(ticketRuns.load());
+ticketRuns.resume();
 
 server.listen(CONFIG.port, CONFIG.host, () => {
   listening = true;
@@ -2289,6 +2370,10 @@ server.listen(CONFIG.port, CONFIG.host, () => {
   }
   // Says which access tokens are live, and warns when auth is off (DRY-106).
   accessTokens.refresh();
+  // Said whether or not there is one, so a log answers "could anything have?".
+  log.info("start tokens (DRY-139)", {
+    live: accessTokens.names("start").join(",") || "(none) — nothing can start a ticket's run",
+  });
   // Look for finished worktrees (DRY-90). AFTER the port is bound and never
   // awaited: it walks git repos, and the reason `manager.reconcile()` above sits
   // where it does is that nothing may delay a daemon answering for its sessions.

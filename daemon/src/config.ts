@@ -499,6 +499,19 @@ export const CONFIG = {
   spawnReadyMs: num(process.env.DRYDOCK_SPAWN_READY_MS, 15 * 1000),
 
   /**
+   * Runs started with a start token (DRY-139). With no such token issued none
+   * of this does anything.
+   */
+  ticketRuns: {
+    /** With accounts on, the account that owns them; a start is refused without. */
+    owner: process.env.DRYDOCK_TICKET_RUN_OWNER || undefined,
+    /** How many may run at once. Through `msOrOff`: a written 0 means no limit. */
+    max: Math.ceil(msOrOff(process.env.DRYDOCK_TICKET_RUNS_MAX, 3)),
+    /** How long after its prompt is typed an agent has to show it got it. */
+    confirmMs: num(process.env.DRYDOCK_TICKET_RUN_CONFIRM_MS, 2 * 60 * 1000),
+  },
+
+  /**
    * Workspace state (DRY-28). The daemon owns the desktop arrangement so it
    * follows the person rather than the browser profile that happened to draw it.
    *

@@ -10,23 +10,24 @@ import * as path from "node:path";
 
 /**
  * What a token may do, and the prefix that says so: watch ticketed runs
- * (DRY-106), or answer a waiting gate on one (DRY-109). One or the other. A
- * record holds a single audience, so no token ever does both.
+ * (DRY-106), answer a waiting gate on one (DRY-109), or start a ticket's run
+ * (DRY-139). One of them. A record holds a single audience, so no token ever
+ * does two.
  *
  * A new kind needs its prefix reserved a release early. A daemon with auth off
  * treats any credential it does not recognise as the owner. See RESERVED_PREFIXES.
  */
-export const PREFIXES = { read: "ddread_", answer: "ddanswer_" } as const;
+export const PREFIXES = { read: "ddread_", answer: "ddanswer_", start: "ddstart_" } as const;
 export type Audience = keyof typeof PREFIXES;
 export const AUDIENCES = Object.keys(PREFIXES) as Audience[];
 
 /**
  * Prefixes of kinds this build cannot issue and never honours, so that it
- * refuses one: `ddstart_` is DRY-111's token for starting a ticket's run
- * (DRY-138). Kept apart from PREFIXES, so a record on file for one is inert. A
- * build that can issue the kind moves it there.
+ * refuses one: how the next kind is reserved a release early (DRY-138). Kept
+ * apart from PREFIXES, so a record on file for one is inert. A build that can
+ * issue the kind moves it there.
  */
-const RESERVED_PREFIXES = ["ddstart_"] as const;
+const RESERVED_PREFIXES: readonly string[] = [];
 
 export const NAME_PATTERN = /^[a-z0-9-]{1,32}$/;
 

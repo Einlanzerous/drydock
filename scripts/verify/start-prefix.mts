@@ -1,9 +1,11 @@
-// A `ddstart_` credential is refused everywhere (DRY-138).
+// A `ddstart_` credential that is not on file is refused everywhere (DRY-138).
 //
-// The daemon has no start token yet, and with auth off it treats a credential it
-// does not recognise as the owner. So every route and socket is asked, in every
-// auth mode, with such a credential in the header and in the URL: once with no
-// token file, and once with a matching, unexpired `start` record on it.
+// With auth off the daemon treats a credential it does not recognise as the
+// owner, so one in an access token's shape must never get that far. Every route
+// and socket is asked, in every auth mode, with such a credential in the header
+// and in the URL: once with no token file, and once with an unexpired `start`
+// record on it, for some other token. What an issued start token (DRY-139) can
+// and cannot do is ticket-runs.mts.
 //
 //   (cd daemon && PORT=4450 node --import tsx ../scripts/verify/start-prefix.mts)
 //
@@ -41,13 +43,14 @@ import {
   VERIFY,
 } from "./access-rig.mjs";
 
-/** Made up here, and in the shape an issued one will have. */
+/** Made up here, and in the shape of an issued one. */
 const START = `ddstart_${crypto.randomBytes(32).toString("base64url")}`;
 
 const RECORD = {
   name: "switchyard",
   audience: "start",
-  sha256: crypto.createHash("sha256").update(START).digest("hex"),
+  // Of something else: START itself is on no file.
+  sha256: crypto.createHash("sha256").update(crypto.randomBytes(32)).digest("hex"),
   createdAt: Date.now(),
   expiresAt: Date.now() + 24 * 60 * 60 * 1000,
 };
@@ -182,13 +185,14 @@ async function run(mode: Mode, port: number): Promise<void> {
   await stop(daemon);
 }
 
-/** The host script cannot issue one, and leaves one alone. */
+/** The host script issues one (DRY-139), and leaves others alone. */
 async function hostScript(port: number): Promise<void> {
   inRun("script");
   console.log("\n=== the script ===");
-  const refused = await script(port, ["issue", "x", "--audience", "start"]);
-  check("--audience start issues nothing", refused.code === 1 && refused.out === "", refused.code ?? "");
-  check("and writes no file", !fs.existsSync(tokenFile(port)));
+  const made = await script(port, ["issue", "x", "--audience", "start"]);
+  const token = made.out.trim();
+  check("--audience start issues a ddstart_ token", made.code === 0 && token.startsWith("ddstart_"), made.code ?? "");
+  check("and files only its hash", !fs.readFileSync(tokenFile(port), "utf8").includes(token));
   listStart(port);
   const kept = (): boolean =>
     JSON.stringify(onFile(port).find((t) => t.audience === "start")) === JSON.stringify(RECORD);

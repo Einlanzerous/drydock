@@ -127,9 +127,9 @@ const RETRY_ATTEMPTS_QUIET = 4;
  */
 function withRetry(
   curl: string,
-  opts: { body?: boolean; quiet?: boolean } = {},
+  opts: { body?: boolean; quiet?: boolean; attempts?: number } = {},
 ): string {
-  const attempts = opts.quiet ? RETRY_ATTEMPTS_QUIET : RETRY_ATTEMPTS;
+  const attempts = opts.attempts ?? (opts.quiet ? RETRY_ATTEMPTS_QUIET : RETRY_ATTEMPTS);
   // The replay of the body has to be INSIDE the command substitution:
   // `printf … | out=$(curl …)` pipes into the assignment, not into curl, and
   // leaves curl reading the hook's already-consumed stdin instead.
@@ -340,6 +340,27 @@ export const CLAUDE_SETTINGS_PATH_AUTONOMOUS = path.join(
   "drydock-claude-settings-autonomous.json",
 );
 
+/**
+ * The CLI got a prompt (DRY-139): the first proof that a run a start token began
+ * is under way. Printed, not discarded, because the daemon answers `block` when
+ * the CLI is in a mode the run may not have; its ordinary `{}` adds nothing to
+ * the conversation. Its own short timeout and as few attempts as Stop's: the
+ * CLI holds the prompt until this returns, and a report that is lost is made up
+ * by the next tool call or Stop, which carry the mode too.
+ */
+const promptSubmitted = {
+  hooks: [
+    {
+      type: "command",
+      timeout: 20,
+      command: withRetry(
+        `curl -s -m 8 -X POST "$DRYDOCK_DAEMON_URL/hook/promptsubmit" -H "Content-Type: application/json" -H "X-Drydock-Session: $DRYDOCK_SESSION_ID" -H "X-Drydock-Key: $DRYDOCK_SESSION_KEY" --data-binary @-`,
+        { body: true, attempts: RETRY_ATTEMPTS_QUIET },
+      ),
+    },
+  ],
+};
+
 writeSettings(
   CLAUDE_SETTINGS_PATH,
   JSON.stringify({ hooks: { PreToolUse: [gate(SUPERVISED_WAIT_S)], ...promptHooks(SUPERVISED_WAIT_S), ...common } }, null, 2),
@@ -350,6 +371,8 @@ writeSettings(
     {
       hooks: {
         PreToolUse: [gate(UNATTENDED_WAIT_S), report, mcpReport],
+        // Unattended runs only: nothing asks this of a supervised one.
+        UserPromptSubmit: [promptSubmitted],
         ...promptHooks(UNATTENDED_WAIT_S),
         ...common,
       },

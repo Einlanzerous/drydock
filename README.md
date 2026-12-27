@@ -168,6 +168,44 @@ about as named by that service: Drydock cannot check the name.
 **Whoever steals one can approve any command such a run is waiting on, under any
 name.** Issue it only when something is ready to use it.
 
+#### A token that can only start a run
+
+A third kind starts one unattended run on one ticket, and asks how that went
+(DRY-139). Every other route and socket refuses it.
+
+```sh
+node --import tsx scripts/access-token.mts issue switchyard --audience start
+node --import tsx scripts/access-token.mts revoke switchyard --audience start
+```
+
+| route | what it does |
+|---|---|
+| `POST /api/ticket-runs` `{ticket, run_id, not_after}` | starts a run, once per `run_id` |
+| `GET /api/ticket-runs/{run_id}` | `starting`, `started` or `refused`; 404 if never accepted |
+| `GET /api/ticket-runs/preview?ticket=` | what a start would do, writing and fetching nothing |
+
+The caller chooses a ticket key and a run id and nothing else. The repo, branch,
+prompt, command, owner and permission mode all come from this host, and any other
+field is a 400. Example requests and answers are in
+`scripts/verify/ticket-runs-examples/`.
+
+A start is refused, with a code naming why, unless Switchyard says the run is
+claimed for that ticket, the ticket is open and has a review mode, the repo is a
+checkout with an `origin`, nobody is already working on the ticket, and the host
+is under its limit (`DRYDOCK_TICKET_RUNS_MAX`, default 3). A run always uses the
+`auto` permission mode, whatever this host's own setting; if the agent reports
+any other, it is stopped. So **its commands run without anybody approving them**,
+except where the CLI or one of this host's `ask` rules stops to ask (DRY-126).
+
+**Whoever steals one can start an agent that runs commands unapproved**, on
+any open ticket with a review mode that Switchyard has claimed for that run, as
+many at a time as the limit allows. Anyone who can edit such a ticket is steering
+that agent. A container per run (DRY-118) would be the stronger answer and is not
+built. With auth off the token still limits its holder but protects nothing.
+
+**Do not issue one yet.** The daemon does not report a run's ending to Switchyard
+until DRY-140 is released.
+
 ### Is it healthy, and is it suspect?
 
 `GET /healthz` is a report and `GET /readyz` is a signal (DRY-48). Both are

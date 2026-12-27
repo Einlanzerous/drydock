@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/ticket-runs/preview?ticket=DRY-7"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "host": "<string>",
+      "repo": "app",
+      "branch": "agent/DRY-7",
+      "worktree_exists": false,
+      "permission_mode": "auto",
+      "refusal": null
+    }
+  }
+}

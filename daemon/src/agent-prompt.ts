@@ -260,6 +260,18 @@ export function resolveAgentPrompts(env: NodeJS.ProcessEnv): ResolvedAgentPrompt
 const AGENT_PROMPT_TOKEN = /\{\{([A-Za-z][A-Za-z0-9_]*)\}\}|\{([A-Za-z][A-Za-z0-9_]*)\}/g;
 
 /**
+ * Fill in `{key}` / `{repo}`, for a run the daemon starts itself (DRY-139). The
+ * shell has its own for the runs a person starts; the two are held to the same
+ * examples (scripts/verify/ticket-runs.mts).
+ */
+export function expandAgentPrompt(template: string, vars: Record<AgentPromptKey, string>): string {
+  return template.replace(AGENT_PROMPT_TOKEN, (whole, escaped?: string, key?: string) => {
+    if (escaped) return `{${escaped}}`;
+    return AGENT_PROMPT_KEYS.includes(key as AgentPromptKey) ? vars[key as AgentPromptKey] : whole;
+  });
+}
+
+/**
  * The placeholders in `template` that nothing will ever expand.
  *
  * Refused at boot rather than filtered at expansion, which is DRY-66's argument

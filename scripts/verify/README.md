@@ -3213,11 +3213,12 @@ Broken copies as above. Failures, the same in all five runs except where noted:
 | no default reason is given | 3 |
 | a half-sent body is acted on | 12 |
 
-## A `ddstart_` credential is refused (DRY-138)
+## A `ddstart_` credential not on file is refused (DRY-138)
 
 `start-prefix.mts` asks every route in `server.ts`, and an upgrade on each, with a
-made-up `ddstart_` credential in the header and in the URL: with no token file,
-then with a matching, unexpired `start` record on it. Same rig, database and
+`ddstart_` credential that is on no file, in the header and in the URL: with no
+token file, then with an unexpired `start` record on it for another token. What
+an issued one can do is `ticket-runs.mts`. Same rig, database and
 variables as `read-token.mts`; it takes `PORT` and `PORT+1`. About 40 seconds.
 
 ```sh
@@ -3229,7 +3230,9 @@ The full run, as one process, is **5 + 39 × 5 + 1 = 201 passed**. Run side by s
 
 ### Making sure this one still discriminates
 
-Broken copies as above. Failures:
+Broken copies as above. Failures, measured with the DRY-138 form of the harness,
+whose record on file was the credential's own; since DRY-139 that token is a real
+one and is meant to be let in:
 
 | broken copy | off | single | off-pg | single-pg | multi-pg |
 |---|---|---|---|---|---|
@@ -3588,3 +3591,54 @@ Against the shell from before DRY-126 (`528c0d9`): **108 passed, 38 failed**.
 
 A browser has twice stopped at the 20 s wait for the sidebar, at least once on a
 loaded host (load average about 18). The cause isn't known; rerun it alone.
+
+## Starting a ticket's run (DRY-139)
+
+`ticket-runs.mts` holds what a start token can and cannot do, over every route in
+`server.ts` and each auth mode; that repeated, simultaneous and interrupted
+starts put one agent on a ticket; every refusal; the limit; and a daemon killed
+at each step of a start. Its own stand-ins for `claude`, Switchyard and `ssh`,
+real git. Daemons on :4500-4502 (`PORT` moves them), Linux only, about five
+minutes. `ONLY=a,b` runs some sections. The request and response examples it
+checks are in `ticket-runs-examples/`.
+
+The code under test signals processes, so run it in a container. The accounts and
+Postgres sections need a throwaway database, and SKIP without one:
+
+```sh
+docker run -d --rm --name dry139-pg -e POSTGRES_PASSWORD=dry139 postgres:16-alpine
+root=$(git rev-parse --show-toplevel)
+node=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+docker run --rm --init --network container:dry139-pg --user "$(id -u):$(id -g)" \
+  -v "${node}:${node}:ro" -v "${root}:${root}:ro" -w "${root}/daemon" \
+  -e PATH="${node}/bin:/usr/bin:/bin" -e HOME=/tmp \
+  -e DRY106_DATABASE_URL=postgres://postgres:dry139@127.0.0.1:5432/postgres \
+  --entrypoint node node:22 --import tsx ../scripts/verify/ticket-runs.mts
+docker rm -f dry139-pg
+```
+
+**302 passed**, with the database.
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT` against the unpatched daemon (`6dc0093`): **32 passed, 217
+failed** (sections stop early, so the total is smaller). Against the first cut
+(`3107a2d`): **291 passed, 11 failed**, the four held pipes, the tool call of a
+run that could not be stopped, the two starts while a look at the processes
+fails, and the handoff's mode in four postures, which
+that cut is too old (before DRY-96) to write. One mutation of
+`ticket-runs.ts` at a time, in a copy of the tree:
+
+| mutation | fails |
+|---|---|
+| the record is written only once the start settles | 7 |
+| starts on one ticket do not queue | 2 |
+| no second look for company before the spawn | 2 |
+| the place under the limit is not taken in the same step as the count | 3 |
+| `refused` without confirming the agent stopped | 14 |
+| a run that could not be stopped is not refused its calls | 1 |
+| the permission mode a hook names is not checked | 5 |
+
+The installed CLI is not part of the harness. That 2.1.358 sends
+`UserPromptSubmit` for the prompt the daemon types was checked once by hand, with
+a throwaway daemon and a stand-in Switchyard.
