@@ -509,6 +509,25 @@ export const CONFIG = {
     max: Math.ceil(msOrOff(process.env.DRYDOCK_TICKET_RUNS_MAX, 3)),
     /** How long after its prompt is typed an agent has to show it got it. */
     confirmMs: num(process.env.DRYDOCK_TICKET_RUN_CONFIRM_MS, 2 * 60 * 1000),
+    /** How long a handed-back session stays open (DRY-140). 0 never closes it. */
+    lingerMs: msOrOff(process.env.DRYDOCK_TICKET_RUN_LINGER_MS, 30 * 60 * 1000),
+    /** Silence after which a run counts as handed back. 0 is never. */
+    quietMs: msOrOff(process.env.DRYDOCK_TICKET_RUN_QUIET_MS, 2 * 60 * 60 * 1000),
+    /**
+     * With no hook and no terminal output for this long, an ended turn counts:
+     * a repo's own Stop hook may be sending the agent back to work. Also how
+     * long a terminal has to be quiet before its session is closed.
+     */
+    settleMs: num(process.env.DRYDOCK_TICKET_RUN_SETTLE_MS, 10 * 1000),
+    /**
+     * The same for a terminal that never falls quiet: no hook for this long.
+     * Longer than the ten minutes Claude Code gives a hook by default.
+     */
+    busySettleMs: num(process.env.DRYDOCK_TICKET_RUN_BUSY_SETTLE_MS, 15 * 60 * 1000),
+    /** How long a session's `done` report waits for its run's ending to land. */
+    doneHoldMs: num(process.env.DRYDOCK_TICKET_RUN_DONE_HOLD_MS, 10 * 60 * 1000),
+    /** First wait before an unanswered ending is sent again; doubles, to 120 times this. */
+    retryMs: num(process.env.DRYDOCK_TICKET_RUN_RETRY_MS, 5 * 1000),
   },
 
   /**
@@ -924,6 +943,8 @@ export const CONFIG = {
      * minutes, so stay well under that. 0 turns presence off altogether.
      */
     presenceHeartbeatMs: msOrOff(process.env.DRYDOCK_PRESENCE_HEARTBEAT_MS, 60 * 1000),
+    /** How long a lost `done` report is sent again before being given up (DRY-107). */
+    presenceDoneRetryMs: num(process.env.DRYDOCK_PRESENCE_DONE_RETRY_MS, 10 * 60 * 1000),
     switchyard: {
       url: process.env.DRYDOCK_SWITCHYARD_URL,
       token: process.env.DRYDOCK_SWITCHYARD_TOKEN,

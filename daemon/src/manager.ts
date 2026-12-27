@@ -315,7 +315,10 @@ export class SessionManager {
         });
         // The artefacts were about an earlier moment, a turn handed back. That
         // the process then ended is still news to the tracker (DRY-107).
-        this.emitPresence(PtySession.adoptExited(meta, exit.exitCode, exit.endedAt, undefined));
+        const over = PtySession.adoptExited(meta, exit.exitCode, exit.endedAt, undefined);
+        // Closed by the daemon itself, which went down before history heard (DRY-140).
+        if (over.closedByDaemon) this.history?.ended(over);
+        this.emitPresence(over);
         forget(meta.id);
         return undefined;
       }
@@ -608,6 +611,6 @@ export class SessionManager {
 }
 
 /** Its own log says it once bound its socket: it finished starting. */
-function hasListened(id: string): boolean {
+export function hasListened(id: string): boolean {
   return /\[drydock\/sup\] listening\b/.test(readSupervisorLog(id));
 }

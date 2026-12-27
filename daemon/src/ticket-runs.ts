@@ -28,6 +28,7 @@ import { RecordStore } from "./run-records.js";
 import type { PtySession, SpawnOptions } from "./session.js";
 import { hostMetas, listMeta, sessionsDir, writeMeta } from "./sessions-dir.js";
 import { confirmedStop, liveSessions } from "./supervisor/stop.js";
+import { type HookKind, RunEndings, type RunProgress } from "./ticket-run-endings.js";
 import type { SessionMeta } from "./supervisor/wire.js";
 import {
   addStillRunning,
@@ -67,7 +68,7 @@ const PLAIN_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
 const ONLY = "this token can only start a ticket's run";
 
-export interface RunRecord {
+export interface RunRecord extends RunProgress {
   run_id: string;
   /** As the request named it, which a repeat is compared with. */
   ticket: string;
@@ -86,8 +87,6 @@ export interface RunRecord {
   reason?: string;
   /** A worktree this start set out to make; `complete` once git finished it. */
   worktree?: { repo: string; path: string; complete: boolean };
-  // DRY-140 adds what comes after `started`: the hand-back, whether the daemon
-  // is closing the session, and the outcome with whether the tracker was told.
 }
 
 /** A record this process is still working on. */
@@ -165,8 +164,33 @@ export class TicketRuns {
   /** The end of each ticket's queue: its starts happen one at a time. */
   private readonly queues = new Map<string, Promise<void>>();
   private retainedAt = 0;
+  /** What happens to a run after `started` (DRY-140). */
+  private readonly endings: RunEndings;
+  /** The session index as `load` found it. */
+  private booted = new Map<string, SessionMeta>();
 
-  constructor(private readonly deps: TicketRunsDeps) {}
+  constructor(private readonly deps: TicketRunsDeps) {
+    this.endings = new RunEndings({
+      manager: deps.manager,
+      tracker: deps.tracker,
+      save: (record) => this.save(record),
+    });
+  }
+
+  /** Any change of any session, its ending included. */
+  sessionChanged(session: PtySession): void {
+    this.endings.sessionChanged(session);
+  }
+
+  /** Is this the session of a run a start token began? */
+  follows(sessionId: string): boolean {
+    return Boolean(this.runFor(sessionId)) || this.endings.follows(sessionId);
+  }
+
+  /** A run ending still on its way, which the session's `done` waits for. */
+  endOwed(sessionId: string): Promise<void> | undefined {
+    return this.endings.endOwed(sessionId);
+  }
 
   // --- the routes -----------------------------------------------------------
 
@@ -616,11 +640,19 @@ export class TicketRuns {
   }
 
   /**
-   * A hook from a session this daemon is starting. A promise means "don't answer
-   * yet": the CLI is in the wrong mode and is being stopped, and the value says
-   * so for a hook that can refuse.
+   * A hook from a session of a ticket run. A promise means "don't answer yet":
+   * the CLI is being stopped or closed, and the answer is a refusal for a hook
+   * that can give one.
    */
-  signal(session: PtySession, body: unknown): Promise<boolean> | undefined {
+  signal(session: PtySession, body: unknown, kind: HookKind = "tool"): Promise<boolean> | undefined {
+    // A late hook changes nothing about a session already being closed.
+    if (this.endings.isClosing(session.id)) return Promise.resolve(true);
+    const held = this.starting(session, body);
+    if (!held) this.endings.heard(session.id, kind, body);
+    return held;
+  }
+
+  private starting(session: PtySession, body: unknown): Promise<boolean> | undefined {
     const run = this.runFor(session.id);
     if (!run) return undefined;
     if (run.stopping) return run.stopping;
@@ -639,10 +671,12 @@ export class TicketRuns {
     return undefined;
   }
 
-  /** Is this session being stopped, so that nobody may take it over? */
-  isStopping(sessionId: string): boolean {
+  /** Why nobody may take this session over, if it is on its way out. */
+  goingWhy(sessionId: string): string | undefined {
     const run = this.runFor(sessionId);
-    return Boolean(run && (run.stopping || run.stuck));
+    if (run && (run.stopping || run.stuck)) return "this run failed to start and is being stopped";
+    if (this.endings.isClosing(sessionId)) return "this run has handed back and its session is being closed";
+    return undefined;
   }
 
   /** A person has it now, so the start is over and its place is free. */
@@ -650,6 +684,7 @@ export class TicketRuns {
     const run = this.runFor(sessionId);
     if (run && run.record.state === "starting") this.started(run);
     for (const [id, held] of this.places) if (held === sessionId) this.places.delete(id);
+    this.endings.takenOver(sessionId);
   }
 
   private runFor(sessionId: string): Run | undefined {
@@ -672,6 +707,7 @@ export class TicketRuns {
     const { record } = run;
     this.save(record);
     this.runs.delete(record.run_id);
+    this.endings.follow(record);
     log.info("ticket run settled", {
       run: record.run_id,
       ticket: record.key ?? record.ticket,
@@ -683,13 +719,15 @@ export class TicketRuns {
     });
   }
 
-  private save(record: RunRecord): void {
+  private save(record: RunRecord): boolean {
     try {
       this.records.write(record.run_id, record);
       this.unsaved.delete(record.run_id);
+      return true;
     } catch (err) {
       this.unsaved.set(record.run_id, record);
       log.error("could not write a run record — will try again", { run: record.run_id, err: String(err) });
+      return false;
     }
   }
 
@@ -790,11 +828,13 @@ export class TicketRuns {
   private full(): boolean {
     for (const [runId, sessionId] of this.places) {
       if (this.runs.has(runId)) continue;
-      // DRY-140 frees a place at the hand-back too.
       const session = this.deps.manager.get(sessionId);
       if (!session?.running || !session.isAutonomous) this.places.delete(runId);
     }
-    return CONFIG.ticketRuns.max > 0 && this.places.size >= CONFIG.ticketRuns.max;
+    // A handed-back run keeps its entry: it counts again if it resumes (DRY-140).
+    let going = 0;
+    for (const runId of this.places.keys()) if (!this.endings.handedBack(runId)) going++;
+    return CONFIG.ticketRuns.max > 0 && going >= CONFIG.ticketRuns.max;
   }
 
   private limitRefusal(): Refusal {
@@ -832,6 +872,7 @@ export class TicketRuns {
   load(): Set<string> {
     const held = new Set<string>();
     const metas = new Map(listMeta().map((meta) => [meta.id, meta]));
+    this.booted = metas;
     for (const id of this.ids()) {
       let record: RunRecord | undefined;
       try {
@@ -842,12 +883,18 @@ export class TicketRuns {
       }
       if (!record) continue;
       if (record.state === "started") this.places.set(id, record.session_id);
-      if (record.state !== "starting") continue;
+      // Before the manager looks: it reports endings the followed runs need.
+      if (record.state !== "starting") {
+        this.endings.follow(record);
+        continue;
+      }
       const meta = metas.get(record.session_id);
       // Somebody took it over, and the daemon died before noting it.
       if (meta && meta.autonomous === false) {
         record.state = "started";
+        record.taken_over = true;
         this.save(record);
+        this.endings.follow(record);
         continue;
       }
       held.add(record.session_id);
@@ -862,6 +909,7 @@ export class TicketRuns {
     for (const run of this.runs.values()) {
       void this.queue(run.record.ticket, () => this.interrupted(run));
     }
+    this.endings.resume(this.booted);
     setInterval(() => this.sweep(), SWEEP_MS).unref?.();
     this.retain();
   }
@@ -912,7 +960,11 @@ export class TicketRuns {
         const live = liveSessions(new Set([record.session_id]));
         if (process.platform === "linux" && (!live || live.size > 0)) continue;
         if (record.worktree && !record.worktree.complete) continue;
+        // An ending still owed is retried for as long again after it was decided.
+        const owed = record.state !== "starting" && !record.end_settled && record.code !== "run_not_claimed";
+        if (owed && Date.now() - (record.outcome?.at ?? Date.now()) < KEEP_MS) continue;
         this.records.remove(id);
+        this.endings.forget(id);
       } catch {
         /* an unreadable one is kept: it answers 500, which frees nothing */
       }

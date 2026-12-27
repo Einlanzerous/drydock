@@ -361,6 +361,20 @@ const promptSubmitted = {
   ],
 };
 
+/**
+ * A turn that died on an API error, which runs this instead of Stop (DRY-140).
+ * The CLI ignores whatever it prints.
+ */
+const stopFailed = {
+  hooks: [
+    {
+      type: "command",
+      timeout: 45,
+      command: `${withRetry('curl -s -m 8 -X POST "$DRYDOCK_DAEMON_URL/hook/stopfailure" -H "Content-Type: application/json" -H "X-Drydock-Session: $DRYDOCK_SESSION_ID" -H "X-Drydock-Key: $DRYDOCK_SESSION_KEY" --data-binary @-', { body: true, quiet: true })}; true`,
+    },
+  ],
+};
+
 writeSettings(
   CLAUDE_SETTINGS_PATH,
   JSON.stringify({ hooks: { PreToolUse: [gate(SUPERVISED_WAIT_S)], ...promptHooks(SUPERVISED_WAIT_S), ...common } }, null, 2),
@@ -373,6 +387,7 @@ writeSettings(
         PreToolUse: [gate(UNATTENDED_WAIT_S), report, mcpReport],
         // Unattended runs only: nothing asks this of a supervised one.
         UserPromptSubmit: [promptSubmitted],
+        StopFailure: [stopFailed],
         ...promptHooks(UNATTENDED_WAIT_S),
         ...common,
       },

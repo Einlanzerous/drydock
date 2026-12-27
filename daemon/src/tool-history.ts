@@ -24,6 +24,9 @@ export interface ToolHistoryFile {
   /** What presence needs back after a restart (DRY-107); see PtySession. */
   waitingOn?: WaitingOn;
   outcomeCommented?: boolean;
+  /** The daemon closed this session itself, as this (DRY-140). */
+  closedAs?: "finished" | "failed";
+  closedReason?: string;
 }
 
 /** What a session that is not working is waiting for: an approval, or its next turn. */

@@ -3642,3 +3642,47 @@ that cut is too old (before DRY-96) to write. One mutation of
 The installed CLI is not part of the harness. That 2.1.358 sends
 `UserPromptSubmit` for the prompt the daemon types was checked once by hand, with
 a throwaway daemon and a stand-in Switchyard.
+
+## How a ticket's run ended (DRY-140)
+
+`ticket-run-endings.mts` holds what the tracker is told about a started run and
+when its session is closed: every ending, sent once across retries, an outage and
+a restart; a turn a Stop hook sends back; a paused run; a session that was taken
+over, typed in or resumed; and the close itself. Its own stand-ins for `claude`,
+Switchyard and `ssh`, real git. Daemon on :4440 (`PORT` moves it, the stand-in is
+on the port after), Linux only, about eight minutes. `ONLY=a,b` runs some
+sections. Every wait is turned down by its knob. The accounts and history checks
+need a throwaway database in `DRY106_DATABASE_URL`, and SKIP without one. The
+code under test signals processes, so prefer a container, as for
+`ticket-runs.mts`.
+
+**101 passed**, with the database.
+
+### Making sure this one still discriminates
+
+`DAEMON_ROOT` against the unpatched daemon (`c1d872f`): **29 passed, 60 failed**
+(sections stop early, so the total is smaller). Against the first cut
+(`6192f3c`), `ONLY=answered,stuck`: **4 passed, 5 failed**, the late answer to a
+gate and the close that is not tried again. One mutation at a time, in a copy
+of `daemon/`, running only the sections named:
+
+| mutation | sections | fails |
+|---|---|---|
+| `done` is not held for the ending | `delivery,happy-off` | 1 |
+| a submitted line does not cancel the close | `linger` | 2 |
+| a background task does not mean paused | `sendback,quiet` | 2 |
+| a turn counts the moment it ends | `sendback` | 3 |
+| a taken-over session is treated as unattended | `takeover` | 4 |
+
+The installed CLI is not part of the harness. With 2.1.358, a throwaway daemon
+and an ordinary unattended session (not a ticket run: the CLI would not trust a
+scratch checkout), this was checked once by hand: `Stop` names a running
+background shell in `background_tasks` and a scheduled prompt in `session_crons`;
+`UserPromptSubmit` fires for the typed prompt, for the shell's completion and for
+the scheduled prompt; and the terminal is silent while the agent waits on either.
+It keeps drawing while a repo's own `Stop` hook runs (longest gap 0.46s; 1.08s
+with reduced motion), while such a hook runs and then blocks (0.45s), and through
+a 60 second foreground tool call (0.43s; 1.28s). To measure again, add a
+`sleep 60` `Stop` hook in an uncommitted `.claude/settings.local.json` in the
+session's directory and time the terminal's data frames.
+`ScheduleWakeup`, a subagent's report and `StopFailure` were not tried.

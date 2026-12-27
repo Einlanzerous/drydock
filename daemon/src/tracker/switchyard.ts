@@ -3,6 +3,8 @@ import { requestSignal, withDeadline } from "./deadline.js";
 import { TrackerHttpError } from "./types.js";
 import type {
   PresenceReport,
+  RunEnding,
+  RunPatch,
   Project,
   ReviewMode,
   Ticket,
@@ -688,6 +690,22 @@ export class SwitchyardProvider implements TrackerProvider {
     if (run.session_ref !== null) return no("the run already has a session");
     if (!me?.id || run.agent_id !== me.id) return no("the run belongs to another agent");
     return { claimed: true };
+  }
+
+  async updateRun(runId: string, patch: RunPatch, timeoutMs: number): Promise<void> {
+    await this.req(`/v1/runs/${encodeURIComponent(runId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  }
+
+  async endRun(runId: string, end: RunEnding, timeoutMs: number): Promise<void> {
+    await this.req(`/v1/runs/${encodeURIComponent(runId)}/end`, {
+      method: "POST",
+      body: JSON.stringify(end),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
   }
 
   async presence(key: string, report: PresenceReport, timeoutMs: number): Promise<void> {

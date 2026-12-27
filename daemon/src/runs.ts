@@ -59,7 +59,11 @@ function outcomeLine(session: PtySession, reason: RunEndReason): string {
   if (reason === "failed") {
     return `failed — ${failure?.reason ?? `exited ${info.exitCode ?? "?"}`}`;
   }
-  if (reason === "finished") return "finished — the process exited cleanly";
+  if (reason === "finished") {
+    return session.closedByDaemon
+      ? "finished — closed by Drydock after it handed back"
+      : "finished — the process exited cleanly";
+  }
   if (reason === "stopped") return "stopped — ended by request";
   // Deliberately not "done". The Stop hook means the agent handed the turn
   // back; whether that was a sign-off or a question is not something we know,

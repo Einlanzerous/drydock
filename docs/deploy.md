@@ -291,9 +291,9 @@ tool and the decision. The reason and the command are not logged.
 
 ### Letting Switchyard start runs (DRY-139)
 
-**Do not issue this token until DRY-140 is released too.** Until then nothing tells
-Switchyard how a run ended, so every run would end there as `unknown`, and no
-session is closed.
+**Do not issue this token until the running release has DRY-140.** Without it
+nothing tells Switchyard how a run ended, so every run ends there as `unknown`,
+and no session is closed.
 
 Before issuing it:
 
@@ -316,7 +316,12 @@ node --import tsx scripts/access-token.mts revoke switchyard --audience start
 
 Revoking turns it off without a restart. Running sessions are unaffected. What a
 stolen one can do is in the README. Settings: `DRYDOCK_TICKET_RUN_OWNER`,
-`DRYDOCK_TICKET_RUNS_MAX`, `DRYDOCK_TICKET_RUN_CONFIRM_MS`.
+`DRYDOCK_TICKET_RUNS_MAX`, `DRYDOCK_TICKET_RUN_CONFIRM_MS`,
+`DRYDOCK_TICKET_RUN_LINGER_MS` (30 minutes a handed-back session stays open),
+`DRYDOCK_TICKET_RUN_QUIET_MS` (2 hours). `.env.example` has the rest.
+
+`the tracker refused a run's ending` in the log is final for that run. A 403 means
+the tracker token does not belong to the run's agent.
 
 Records are in `ticket-runs/` under the daemon's sessions directory, one file a
 run. `could not stop the agent of a failed start` in the log names a process to

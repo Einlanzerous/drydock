@@ -378,6 +378,10 @@ export function watchTracker(inner: TrackerProvider, watch = trackerWatch): Trac
     ...(inner.presence ? { presence: inner.presence.bind(inner) } : {}),
     // Not recorded either (DRY-139): a refused start says what went wrong.
     ...(inner.claim ? { claim: inner.claim.bind(inner) } : {}),
+    // Nor these (DRY-140): a token without `runs:write` is refused every ending
+    // while everything else works, and each refusal is logged where it happens.
+    ...(inner.updateRun ? { updateRun: inner.updateRun.bind(inner) } : {}),
+    ...(inner.endRun ? { endRun: inner.endRun.bind(inner) } : {}),
   };
 }
 
