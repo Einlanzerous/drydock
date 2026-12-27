@@ -30,7 +30,8 @@ interrupted request never puts two agents on one ticket.
 It can't choose a command, argument, path, branch, prompt, owner or permission
 mode, and it can't watch, type, answer or stop.
 
-It can start an agent with nobody approving its commands, on any open ticket with
+It can start an agent that runs commands unapproved (`auto` asks only when the
+CLI or a host `ask` rule says so, DRY-126), on any open ticket with
 a review mode that Switchyard has claimed for the run it names, up to the host's
 limit. Anyone who can edit such a ticket is steering that agent. DRY-118 (a
 container per run) is the stronger answer and is not part of this.

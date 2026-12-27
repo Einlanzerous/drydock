@@ -628,7 +628,7 @@ async function happy(rig: Rig): Promise<void> {
   const modes = (await handoff()).split("\n").filter((l) => /^- (Permission mode|Last reported)/.test(l));
   check(
     "its handoff says it ran in auto",
-    modes.join() === "- Permission mode: auto (does not ask before commands)",
+    modes.join() === "- Permission mode: auto (asks only when the CLI or your `ask` rules say so)",
     modes.join(" | "),
   );
   check("the token is not in the log", !log.includes(rig.token));

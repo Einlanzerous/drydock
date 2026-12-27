@@ -194,9 +194,10 @@ claimed for that ticket, the ticket is open and has a review mode, the repo is a
 checkout with an `origin`, nobody is already working on the ticket, and the host
 is under its limit (`DRYDOCK_TICKET_RUNS_MAX`, default 3). A run always uses the
 `auto` permission mode, whatever this host's own setting; if the agent reports
-any other, it is stopped. So **nobody approves its commands**.
+any other, it is stopped. So **its commands run without anybody approving them**,
+except where the CLI or one of this host's `ask` rules stops to ask (DRY-126).
 
-**Whoever steals one can start an agent with nobody approving its commands**, on
+**Whoever steals one can start an agent that runs commands unapproved**, on
 any open ticket with a review mode that Switchyard has claimed for that run, as
 many at a time as the limit allows. Anyone who can edit such a ticket is steering
 that agent. A container per run (DRY-118) would be the stronger answer and is not
