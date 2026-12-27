@@ -7,7 +7,7 @@ import { Backlog } from "./backlog.js";
 import { CONFIG } from "./config.js";
 import { CLAUDE_SETTINGS_PATH, CLAUDE_SETTINGS_PATH_AUTONOMOUS } from "./hooks.js";
 import { log } from "./log.js";
-import { cliPermissionMode } from "./config.js";
+import { cliPermissionMode, launchPermissionMode } from "./config.js";
 import {
   assertSocketPathFits,
   forget,
@@ -164,6 +164,11 @@ export interface SpawnOptions {
   origin?: RunOrigin;
   /** How much it may do without asking. Defaults to `manual` (gate everything). */
   permissionMode?: PermissionMode;
+  /**
+   * The launcher said somebody will answer this unattended run's gates
+   * (DRY-96). Logged at spawn and nothing else: the route has already decided.
+   */
+  acceptedGates?: boolean;
   /**
    * The account this session belongs to (DRY-27). Taken from the authenticated
    * caller by the route — never from the request body, which would let anyone
@@ -524,6 +529,7 @@ export class PtySession {
   /** Recent tool calls and the model the CLI last named (DRY-110). */
   private readonly tools = new ToolHistory();
   private model?: string;
+  private reportedMode?: string;
   private readonly reportedModes = new Set<string>();
   /**
    * Tools this run has been told to stop asking about ("Always allow Bash",
@@ -816,6 +822,7 @@ export class PtySession {
       // Logged because it decides whether this run can ask for anything at all;
       // "why did nothing ever gate?" should be answerable from the log.
       permissionMode,
+      acceptGates: opts.acceptedGates,
       // KEYS ONLY, never values (DRY-66). Being able to reconstruct what a run
       // was told is the point of the field — it replaces a prompt file in a
       // temp dir — but a caller may put anything in a value, so the log records
@@ -925,8 +932,10 @@ export class PtySession {
     }
     // A comment from before we went down was about the turn it handed back, so it
     // does not cover a failure since (DRY-107).
-    session.outcomeCommented =
-      !session.failure && Boolean(readToolHistory(meta.id)?.outcomeCommented);
+    const saved = readToolHistory(meta.id);
+    session.outcomeCommented = !session.failure && Boolean(saved?.outcomeCommented);
+    // For the handoff of a run that ended while we were down (DRY-96).
+    session.reportedMode = saved?.reportedMode;
     return session;
   }
 
@@ -1380,8 +1389,14 @@ export class PtySession {
    * CLI is really in (a person can change it in the terminal), so the log is
    * where a run labelled `manual` that no longer asks shows up. Once per mode.
    */
-  noteReportedMode(reported: unknown): void {
+  noteReportedMode(reported: unknown, subagent = false): void {
     if (typeof reported !== "string" || !reported) return;
+    // Kept for the handoff (DRY-96), so on disk. A subagent may run in a mode
+    // of its own, which says nothing about the session's.
+    if (!subagent && reported !== this.reportedMode) {
+      this.reportedMode = reported;
+      this.saveTools();
+    }
     const started = cliPermissionMode(this.permissionMode);
     if (reported === started || this.reportedModes.has(reported)) return;
     this.reportedModes.add(reported);
@@ -1390,6 +1405,19 @@ export class PtySession {
       started,
       reported,
     });
+  }
+
+  /**
+   * The mode this run was launched in, as hooks spell it, and the last one the
+   * CLI reported (DRY-96). Undefined for a command that has no such thing. The
+   * first is worked out from the persisted spawn request, not stored.
+   */
+  get permissionModes(): { launch: string; reported?: string } | undefined {
+    if (this.command !== "claude") return undefined;
+    return {
+      launch: launchPermissionMode(this.permissionMode, this.args),
+      reported: this.reportedMode,
+    };
   }
 
   /** The model a hook just named. Kept until another one is. */
@@ -1425,6 +1453,7 @@ export class PtySession {
     if (!saved) return;
     this.tools.restore(saved);
     this.model = saved.model;
+    this.reportedMode = saved.reportedMode;
     this.waitingOn = saved.waitingOn;
     this.outcomeCommented = Boolean(saved.outcomeCommented);
     this.saveTools();
@@ -1439,6 +1468,7 @@ export class PtySession {
     try {
       writeToolHistory(this.id, {
         model: this.model,
+        reportedMode: this.reportedMode,
         calls: this.tools.entries(),
         waitingOn: this.waitingOn,
         outcomeCommented: this.outcomeCommented || undefined,

@@ -247,7 +247,7 @@ async function scaledPart(): Promise<void> {
 
   console.log("\n1. an unattended run, answered late");
   for (const decision of ["allow", "deny"]) {
-    const id = await d.spawn({ autonomous: true });
+    const id = await d.spawn({ autonomous: true, acceptGates: true });
     const call = await d.call(id);
     await scaled(LATE_S);
     const status = await d.answer(id, call.requestId, decision);
@@ -258,7 +258,7 @@ async function scaledPart(): Promise<void> {
 
   console.log("\n2. nobody answers");
   {
-    const id = await d.spawn({ autonomous: true });
+    const id = await d.spawn({ autonomous: true, acceptGates: true });
     const call = await d.call(id);
     const got = heard(await call.done);
     check("the agent hears the timeout's deny", got.permissionDecision === "deny" && /nobody to answer/.test(got.permissionDecisionReason ?? ""), JSON.stringify(got));
@@ -270,7 +270,7 @@ async function scaledPart(): Promise<void> {
   console.log("\n3. the CLI gives up on the hook");
   for (const autonomous of [true, false]) {
     const who = autonomous ? "unattended" : "supervised";
-    const id = await d.spawn({ autonomous });
+    const id = await d.spawn({ autonomous, acceptGates: autonomous });
     const call = await d.call(id);
     call.kill();
     const closed = await until(async () => !(await d.gate(id)), 700);
@@ -286,7 +286,7 @@ async function scaledPart(): Promise<void> {
 
   console.log("\n4. an agent started before this, whose hook runs out after ten minutes");
   {
-    const id = await d.spawn({ autonomous: true });
+    const id = await d.spawn({ autonomous: true, acceptGates: true });
     const call = await d.call(id, OLD_HOOK);
     await call.done;
     check("its gate closes then", (await until(async () => !(await d.gate(id)), 700)) === true);
@@ -296,8 +296,8 @@ async function scaledPart(): Promise<void> {
     check("and hands off", Boolean(await until(async () => (await d.info(id))?.handoff)));
   }
   {
-    const taken = await d.spawn({ autonomous: true });
-    const killed = await d.spawn({ autonomous: true });
+    const taken = await d.spawn({ autonomous: true, acceptGates: true });
+    const killed = await d.spawn({ autonomous: true, acceptGates: true });
     for (const id of [taken, killed]) {
       const call = await d.call(id, OLD_HOOK);
       await call.done;
@@ -315,7 +315,7 @@ async function scaledPart(): Promise<void> {
   }
 
   {
-    const id = await d.spawn({ autonomous: true });
+    const id = await d.spawn({ autonomous: true, acceptGates: true });
     const call = await d.call(id, OLD_MCP_HOOK);
     call.kill();
     const closed = await until(async () => !(await d.gate(id)), 700);
@@ -347,7 +347,7 @@ async function longPart(): Promise<void> {
   const marker = `${VERIFY}/ran`;
   const id = await d.spawn({
     cwd: REAL_CWD,
-    autonomous: true,
+    autonomous: true, acceptGates: true,
     // Spelled out, because the host's own default may be a mode that never asks.
     args: ["--permission-mode", "manual", "--model", "haiku"],
     input: `Run this exact command with the Bash tool, once: touch ${marker}\nThen reply with the word done.`,

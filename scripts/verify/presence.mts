@@ -357,7 +357,7 @@ async function nothing(): Promise<void> {
 
 async function endings(): Promise<void> {
   console.log("\n3. a run with its own comment");
-  const auto = { autonomous: true };
+  const auto = { autonomous: true, acceptGates: true };
   const id = await spawn(auto);
   check("an unattended run reports the same way", await becomes(id, "working"), last(id));
   commentMode = "slow";
@@ -418,10 +418,10 @@ async function restart(daemon: ChildProcess): Promise<ChildProcess> {
   const busy = await spawn();
   const waiting = await spawn();
   const gone = await spawn();
-  const commented = await spawn({ autonomous: true });
-  const broke = await spawn({ autonomous: true });
-  const unheard = await spawn({ autonomous: true });
-  const later = await spawn({ autonomous: true });
+  const commented = await spawn({ autonomous: true, acceptGates: true });
+  const broke = await spawn({ autonomous: true, acceptGates: true });
+  const unheard = await spawn({ autonomous: true, acceptGates: true });
+  const later = await spawn({ autonomous: true, acceptGates: true });
   for (const id of [busy, waiting, gone, commented, broke, unheard, later]) await becomes(id, "working");
   await hook(waiting, "stop");
   const n = comments.length;
@@ -539,7 +539,7 @@ async function trouble(): Promise<void> {
 async function quiet(name: string, env: Record<string, string>): Promise<void> {
   const daemon = await start(env);
   const n = reports.length;
-  const id = await spawn({ autonomous: true });
+  const id = await spawn({ autonomous: true, acceptGates: true });
   await hook(id, "stop");
   await sleep(BEAT_MS * 2);
   await kill(id);

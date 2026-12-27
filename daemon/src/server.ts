@@ -3,7 +3,14 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
-import { CONFIG, PERMISSION_MODES, type PermissionMode, isHandsOff } from "./config.js";
+import {
+  CONFIG,
+  PERMISSION_MODES,
+  type PermissionMode,
+  isHandsOff,
+  launchPermissionMode,
+  modeName,
+} from "./config.js";
 import { faults, Health, IdleExit } from "./health.js";
 import { describe, log, type LogFields } from "./log.js";
 import { SessionManager } from "./manager.js";
@@ -304,7 +311,8 @@ function noteFromHook(session: PtySession | undefined, body: unknown): void {
   // Claude Code names its model on PreToolUse and Stop; its SessionStart may
   // not (DRY-110). Whichever arrives keeps it current across a `/model`.
   session.noteModel(hookModel(body));
-  session.noteReportedMode((body as { permission_mode?: unknown } | null | undefined)?.permission_mode);
+  const hook = body as { permission_mode?: unknown; agent_id?: unknown } | null | undefined;
+  session.noteReportedMode(hook?.permission_mode, Boolean(hook?.agent_id));
   const agentId = (body as { session_id?: unknown } | null | undefined)?.session_id;
   if (typeof agentId === "string" && agentId) {
     history.noteAgentSessionId(session, agentId);
@@ -1140,6 +1148,45 @@ const server = http.createServer(async (req, res) => {
       }
       const ticket = typeof body.ticket === "string" ? body.ticket : undefined;
 
+      const args: string[] = Array.isArray(body.args) ? body.args : [];
+      // A whitelist, because this value becomes a spawn argument. An
+      // autonomous run with nothing specified falls back to the HOST's
+      // policy; a supervised one to `manual`, which is what it has always
+      // been. An unrecognised value is ignored rather than rejected: it can
+      // only ever loosen or tighten a run, and failing the spawn over it
+      // would turn a typo into a session that never started.
+      const permissionMode = PERMISSION_MODES.has(body.permissionMode)
+        ? (body.permissionMode as PermissionMode)
+        : body.autonomous === true
+          ? CONFIG.autonomous.permissionMode
+          : "manual";
+
+      // An unattended run in a mode that asks stops at its first command, and
+      // fails when nobody answers (DRY-96). Started only if the request says
+      // somebody will. Decided from the mode the CLI will really be in, with
+      // the gate route's own test, and before the worktree block so that a
+      // refusal leaves nothing behind.
+      const launch = launchPermissionMode(permissionMode, args);
+      const asks = body.autonomous === true && body.command === "claude" && !isHandsOff(launch);
+      if (asks && body.acceptGates !== true) {
+        const timeoutMs = CONFIG.autonomous.permissionTimeoutMs;
+        const named = modeName(launch);
+        log.warn("refused an unattended run in a mode that asks", {
+          ticket,
+          permissionMode: named,
+          timeoutMs,
+        });
+        const wait = timeoutMs >= 60 * 1000
+          ? `${Math.round(timeoutMs / (60 * 1000))}m`
+          : `${Math.round(timeoutMs / 1000)}s`;
+        return send(res, 422, {
+          error: `an unattended run in ${named} mode stops at its first command and fails after ${wait} if nobody answers`,
+          code: "mode_asks",
+          permissionMode: named,
+          timeoutMs,
+        });
+      }
+
       // A workspace's zsh names the agent it belongs to (DRY-101). Kept only when
       // that agent is a session the CALLER owns: the field's one effect is to
       // stop a desk giving this session a window of its own while the named agent
@@ -1189,7 +1236,7 @@ const server = http.createServer(async (req, res) => {
 
       const spawnOpts: SpawnOptions = {
         command: body.command,
-        args: Array.isArray(body.args) ? body.args : [],
+        args,
         // The daemon's own four keys are spread AFTER this map in session.ts,
         // and DRY-59's strip runs after that again in the supervisor. So a
         // caller can neither reassign the session key it would answer its own
@@ -1214,17 +1261,9 @@ const server = http.createServer(async (req, res) => {
         autonomous: body.autonomous === true,
         origin: body.origin === "agent" ? "agent" : "you",
         input: typeof body.input === "string" && body.input.trim() ? body.input : undefined,
-        // A whitelist, because this value becomes a spawn argument. An
-        // autonomous run with nothing specified falls back to the HOST's
-        // policy; a supervised one to `manual`, which is what it has always
-        // been. An unrecognised value is ignored rather than rejected: it can
-        // only ever loosen or tighten a run, and failing the spawn over it
-        // would turn a typo into a session that never started.
-        permissionMode: PERMISSION_MODES.has(body.permissionMode)
-          ? (body.permissionMode as PermissionMode)
-          : body.autonomous === true
-            ? CONFIG.autonomous.permissionMode
-            : "manual",
+        permissionMode,
+        // Only where it decided something; ignored on any other launch.
+        acceptedGates: asks || undefined,
         // Whose run this is (DRY-27). From the authenticated caller and NEVER
         // from the body — a spawn that could name its own owner would let
         // anyone put a session on somebody else's desk, or hide one on nobody's.

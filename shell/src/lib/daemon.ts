@@ -169,6 +169,20 @@ export async function fetchSessionHistory(): Promise<SessionRecord[] | null> {
   return expectList<SessionRecord>(body.sessions, "session history");
 }
 
+/**
+ * The daemon would not start an unattended run in a mode that asks (DRY-96).
+ * Carries the daemon's own mode and timeout, which may be newer than the page's.
+ */
+export class ModeAsks extends Error {
+  constructor(
+    message: string,
+    readonly permissionMode: PermissionMode,
+    readonly timeoutMs: number,
+  ) {
+    super(message);
+  }
+}
+
 export async function createSession(opts: {
   command: string;
   args?: string[];
@@ -219,12 +233,24 @@ export async function createSession(opts: {
    * listening, and its copy of the prompt dies with the component.
    */
   input?: string;
+  /**
+   * Somebody will answer this unattended run's gates (DRY-96). Without it the
+   * daemon refuses one launched in a mode that asks, with `ModeAsks`.
+   */
+  acceptGates?: boolean;
 }): Promise<SessionInfo> {
-  const body = await getJson<{ session?: SessionInfo }>(`${DAEMON_HTTP}/api/sessions`, {
+  const res = await authFetch(`${DAEMON_HTTP}/api/sessions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(opts),
   });
+  if (res.status === 422) {
+    const refusal = await res.clone().json().catch(() => undefined);
+    if (refusal?.code === "mode_asks") {
+      throw new ModeAsks(refusal.error, refusal.permissionMode, refusal.timeoutMs);
+    }
+  }
+  const body = await unwrap<{ session?: SessionInfo }>(res);
   // Callers reach straight for `.id` and `.cwd` to place a window and co-locate
   // a shell, so an envelope without a session has to fail here rather than as
   // "cannot read properties of undefined" two frames later (DRY-51).

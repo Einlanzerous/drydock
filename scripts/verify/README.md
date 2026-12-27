@@ -3503,6 +3503,52 @@ fifteen for foreign callers.
 Against the first cut of this change (`3e18b58`), which took whatever connected
 first and added to a list: **86 passed, 8 failed**.
 
+## An unattended run in a mode that asks (DRY-96)
+
+Run both when touching the spawn route's mode or `acceptGates` handling,
+`launchPermissionMode`, the handoff's mode lines, or the launch panel's two run
+buttons.
+
+### unattended-gates.mts
+
+The daemon's half: what is refused and that nothing is made, what starts as
+before, how a gated run ends, and the mode in the handoff. Starts its own daemons
+on :4470 and :4471 (`PORT` / `PORT2`), with a stand-in `claude` and a 4s gate
+timeout.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/unattended-gates.mts)
+```
+
+Section 6 asks a real `claude` what mode each set of flags puts it in and holds
+the daemon to it. The prompt is blocked by the hook that reads the mode, so no
+model is called. `STUB_ONLY=1` skips it. `REAL_CWD` must be a directory the CLI
+already trusts, and it defaults to this checkout. Cases with a skip-permissions
+flag run with `-p`, because an interactive CLI asks to accept bypass mode.
+
+**80 passed** is the full run, on 2.1.358.
+
+`DAEMON_ROOT` against the unpatched daemon (`831ad58`): **36 passed, 44 failed**.
+
+### unattended-panel.mts
+
+The panel, in Chromium and Firefox: the warning, the second press, a host whose
+mode changed behind an open page, and an answer that is held back or arrives after
+the panel moved on, and a held key. Starts its own daemon on :4480 (`PORT`) and Vite on :4481
+(`SHELL_PORT`). `bunx playwright install chromium firefox` once per machine.
+
+```sh
+node --import tsx scripts/verify/unattended-panel.mts
+```
+
+**96 passed** (48 a browser). `SHOTS=<dir>` also writes screenshots.
+
+`SHELL_ROOT` against the unpatched shell (`831ad58`): **8 passed, 10 failed**.
+Each browser stops partway, at the first thing that isn't there.
+
+Against the panel from before held Enter was ignored (`3796474`): **86 passed,
+4 failed**, a held Enter launching the run in each browser.
+
 ## Starting a ticket's run (DRY-139)
 
 `ticket-runs.mts` holds what a start token can and cannot do, over every route in
@@ -3528,20 +3574,21 @@ docker run --rm --init --network container:dry139-pg --user "$(id -u):$(id -g)" 
 docker rm -f dry139-pg
 ```
 
-**295 passed**, with the database.
+**299 passed**, with the database.
 
 ### Making sure this one still discriminates
 
-`DAEMON_ROOT` against the unpatched daemon (`831ad58`): **32 passed, 215
+`DAEMON_ROOT` against the unpatched daemon (`528c0d9`): **32 passed, 215
 failed** (sections stop early, so the total is smaller). Against the first cut
-(`3107a2d`): **290 passed, 5 failed**, the four held pipes and the tool call of a
-run that could not be stopped. One mutation of
+(`3107a2d`): **290 passed, 9 failed**, the four held pipes, the tool call of a
+run that could not be stopped, and the handoff's mode in four postures, which
+that cut is too old (before DRY-96) to write. One mutation of
 `ticket-runs.ts` at a time, in a copy of the tree:
 
 | mutation | fails |
 |---|---|
 | the record is written only once the start settles | 7 |
-| starts on one ticket do not queue | 1 |
+| starts on one ticket do not queue | 2 |
 | no second look for company before the spawn | 2 |
 | the place under the limit is not taken in the same step as the count | 3 |
 | `refused` without confirming the agent stopped | 14 |

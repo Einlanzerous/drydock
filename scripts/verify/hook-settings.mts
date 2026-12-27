@@ -240,11 +240,11 @@ async function separation(): Promise<void> {
   console.log("\n1. a second daemon on the same host");
   const sessions = dirFor("a");
   let a = await start(ROOT, sessions);
-  const mine = [await spawn(a), await spawn(a, { autonomous: true })];
+  const mine = [await spawn(a), await spawn(a, { autonomous: true, acceptGates: true })];
   const paths = mine.map((id) => settingsPath(a, id));
   const stamps = paths.map(stamp);
   const b = await start(ROOT, dirFor("b"), OTHER_PORT);
-  const theirs = [await spawn(b), await spawn(b, { autonomous: true })];
+  const theirs = [await spawn(b), await spawn(b, { autonomous: true, acceptGates: true })];
   check("leaves the first one's files unchanged", paths.map(stamp).join() === stamps.join(), `${stamps} -> ${paths.map(stamp)}`);
   check("and uses its own", theirs.every((id) => !paths.includes(settingsPath(b, id))), settingsPath(b, theirs[0]));
   check("files are inside the daemon's sessions dir", paths.every((p) => p.startsWith(`${sessions}hooks/`)), paths[0]);
@@ -306,7 +306,7 @@ async function upgrade(base: string): Promise<void> {
   const sessions = dirFor("up");
   console.log("\n4. an upgrade, with agents from the old daemon running");
   let d = await start(base, sessions);
-  const old = [await spawn(d), await spawn(d, { autonomous: true })];
+  const old = [await spawn(d), await spawn(d, { autonomous: true, acceptGates: true })];
   const oldPaths = old.map((id) => settingsPath(d, id));
   const oldStamps = oldPaths.map(stamp);
   check("the baseline uses the shared files", oldPaths.every((p) => shared.includes(p)), oldPaths[0]);
@@ -321,7 +321,7 @@ async function upgrade(base: string): Promise<void> {
     (await coverage(d, old[0])) === "gated" && (await coverage(d, old[1])) === "reported",
     `${await coverage(d, old[0])}, ${await coverage(d, old[1])}`,
   );
-  const fresh = [await spawn(d), await spawn(d, { autonomous: true })];
+  const fresh = [await spawn(d), await spawn(d, { autonomous: true, acceptGates: true })];
   const freshPaths = fresh.map((id) => settingsPath(d, id));
   check("a new one starts from the daemon's own", freshPaths.every((p) => p.startsWith(`${sessions}hooks/`)), freshPaths[0]);
   check("with coverage read the same way", (await coverage(d, fresh[0])) === "gated" && (await coverage(d, fresh[1])) === "reported");

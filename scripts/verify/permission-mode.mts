@@ -195,8 +195,8 @@ try {
   for (const [label, body] of [
     ["supervised, mode asked for", { permissionMode: "manual" }],
     ["supervised, mode left out", {}],
-    ["unattended, mode asked for", { permissionMode: "manual", autonomous: true }],
-    ["unattended, host default", { autonomous: true }],
+    ["unattended, mode asked for", { permissionMode: "manual", autonomous: true, acceptGates: true }],
+    ["unattended, host default", { autonomous: true, acceptGates: true }],
   ] as const) {
     for (const tool of ["Bash", "Write"]) {
       const r = await run({ ...body, args: [`--stub-tool=${tool}`] });
@@ -208,14 +208,14 @@ try {
 
   console.log("2. the other modes");
   for (const mode of ["auto", "bypassPermissions", "dontAsk"]) {
-    const r = await run({ permissionMode: mode, autonomous: true });
+    const r = await run({ permissionMode: mode, autonomous: true, acceptGates: true });
     quiet.push(r);
     const bypass = mode === "bypassPermissions";
     check(`${mode}: ${bypass ? "allowed" : "left to the CLI"} without a gate`, bypass ? waved(r) : left(r), seen(r));
     check(`${mode}: flag sent as is`, flags(r.argv) === mode, flags(r.argv));
   }
-  const bash = await run({ permissionMode: "acceptEdits", autonomous: true });
-  const edit = await run({ permissionMode: "acceptEdits", autonomous: true, args: ["--stub-tool=Write"] });
+  const bash = await run({ permissionMode: "acceptEdits", autonomous: true, acceptGates: true });
+  const edit = await run({ permissionMode: "acceptEdits", autonomous: true, acceptGates: true, args: ["--stub-tool=Write"] });
   quiet.push(bash, edit);
   check("acceptEdits: Bash raises a gate", gated(bash), seen(bash));
   check("acceptEdits: Write is allowed", waved(edit), seen(edit));

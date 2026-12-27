@@ -317,7 +317,7 @@ console.log("\n4. the RETURN is what separates a run from a pre-fill");
     const r = await fetch(`${DAEMON}/api/sessions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command: "claude", title: "pair", cwd: "/tmp", autonomous, input: "ping" }),
+      body: JSON.stringify({ command: "claude", title: "pair", cwd: "/tmp", autonomous, acceptGates: autonomous, input: "ping" }),
     });
     const { session } = (await r.json()) as SpawnResponse;
     const ws = new WebSocket(`${DAEMON.replace("http", "ws")}/api/sessions/${session.id}/attach`);

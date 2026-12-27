@@ -617,6 +617,20 @@ async function happy(rig: Rig): Promise<void> {
     "the log names the run, ticket, token name and time taken",
     new RegExp(`ticket run settled.*${body.run_id}.*${key}.*consumer.*tookMs`).test(log),
   );
+  // The handoff names the mode it ran in (DRY-96).
+  await kill(rig, id);
+  const handoff = async (): Promise<string> =>
+    fs
+      .readdirSync(`${VERIFY}/runs`)
+      .map((f) => file(`${VERIFY}/runs/${f}`))
+      .find((text) => text.includes(`- Session: ${id}`)) ?? "";
+  await until(async () => fs.existsSync(`${VERIFY}/runs`) && (await handoff()), 10_000);
+  const modes = (await handoff()).split("\n").filter((l) => /^- (Permission mode|Last reported)/.test(l));
+  check(
+    "its handoff says it ran in auto",
+    modes.join() === "- Permission mode: auto (does not ask before commands)",
+    modes.join(" | "),
+  );
   check("the token is not in the log", !log.includes(rig.token));
 }
 

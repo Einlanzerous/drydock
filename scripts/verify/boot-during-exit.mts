@@ -151,7 +151,7 @@ async function spawnReal(ticket: string, autonomous: boolean): Promise<string> {
   const res = await fetch(`${api}/api/sessions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ command: "claude", cwd: `${VERIFY}/cwd`, worktree: false, ticket, autonomous }),
+    body: JSON.stringify({ command: "claude", cwd: `${VERIFY}/cwd`, worktree: false, ticket, autonomous, acceptGates: autonomous }),
   });
   const id = ((await res.json()) as SpawnResponse).session?.id;
   if (!id) throw new Error("spawn failed");
