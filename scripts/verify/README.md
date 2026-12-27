@@ -3531,17 +3531,24 @@ flag run with `-p`, because an interactive CLI asks to accept bypass mode.
 
 The panel, in Chromium and Firefox: the warning, the second press, a host whose
 mode changed behind an open page, and an answer that is held back or arrives after
-the panel moved on, and a held key. Starts its own daemon on :4480 (`PORT`) and Vite on :4481
+the panel moved on, and a held key. Also what the picker, the rail tooltip and
+the Auto checkbox say each mode does, and the line the rail's gate panel adds
+for a `Monitor` call (DRY-126). Starts its own daemon on :4480 (`PORT`) and Vite on :4481
 (`SHELL_PORT`). `bunx playwright install chromium firefox` once per machine.
 
 ```sh
 node --import tsx scripts/verify/unattended-panel.mts
 ```
 
-**96 passed** (48 a browser). `SHOTS=<dir>` also writes screenshots.
+**146 passed** (73 a browser). `SHOTS=<dir>` also writes screenshots.
 
 `SHELL_ROOT` against the unpatched shell (`831ad58`): **8 passed, 10 failed**.
 Each browser stops partway, at the first thing that isn't there.
 
-Against the panel from before held Enter was ignored (`3796474`): **86 passed,
-4 failed**, a held Enter launching the run in each browser.
+Against the panel from before held Enter was ignored (`3796474`): **98 passed,
+42 failed**, four of them a held Enter launching the run and the rest DRY-126's.
+
+Against the shell from before DRY-126 (`528c0d9`): **108 passed, 38 failed**.
+
+A browser has twice stopped at the 20 s wait for the sidebar, at least once on a
+loaded host (load average about 18). The cause isn't known; rerun it alone.

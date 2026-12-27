@@ -50,7 +50,7 @@ allow for a critical path under `auto`; on 2.1.358 it honoured Drydock's.
   and a countdown's gate stays open until it times out.
 - Ten responses in a row with no verdict end the turn. That could not be
   provoked safely, so which hook fires then is unknown.
-- The rail's card title still says `never asks (auto)` (`RunRail.vue`).
+- (DRY-126 since corrected the shell's `never asks (auto)`.)
 
 ## Verify
 

@@ -74,8 +74,12 @@ function outcomeLine(session: PtySession, reason: RunEndReason): string {
 function modeLines(session: PtySession): string[] {
   const modes = session.permissionModes;
   if (!modes) return [];
-  const say = (mode: string): string =>
-    `${modeName(mode)} (${isHandsOff(mode) ? "does not ask" : "asks"} before commands)`;
+  // DRY-126: of the hands-off modes only `dontAsk` never asks.
+  const often = (mode: string): string => {
+    if (mode === "dontAsk") return "never asks";
+    return isHandsOff(mode) ? "asks only when the CLI or your `ask` rules say so" : "asks before commands";
+  };
+  const say = (mode: string): string => `${modeName(mode)} (${often(mode)})`;
   const lines = [`- Permission mode: ${say(modes.launch)}`];
   if (modes.reported && modes.reported !== modes.launch) {
     lines.push(`- Last reported by the CLI: ${say(modes.reported)}`);

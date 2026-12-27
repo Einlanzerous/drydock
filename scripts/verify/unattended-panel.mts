@@ -1,5 +1,6 @@
 // DRY-96, the launch panel: the warning, the second press, and the wait for the
-// daemon's answer. In Chromium and Firefox.
+// daemon's answer. And what the shell says each mode does, with the rail's gate
+// panel for a Monitor call (DRY-126). In Chromium and Firefox.
 //
 // The daemon's half is unattended-gates.mts. Assertions about what was sent read
 // the requests the page made and the daemon's session list, not the DOM.
@@ -196,11 +197,11 @@ async function ticket(d: Desk, key: string): Promise<void> {
   await sleep(300);
 }
 
-async function shot(d: Desk, name: string): Promise<void> {
+async function shot(d: Desk, name: string, of = panel): Promise<void> {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
   // Without the toasts: restarting the daemon under the page raises one.
-  await d.page.locator(panel).screenshot({ path: `${SHOTS}/${name}.png`, style: ".toasts { visibility: hidden }" });
+  await d.page.locator(of).screenshot({ path: `${SHOTS}/${name}.png`, style: ".toasts { visibility: hidden }" });
 }
 
 const WARNING = (wait: string): string =>
@@ -413,6 +414,107 @@ async function scenarios(browser: Browser, name: string): Promise<void> {
   await d.page.waitForSelector(panel, { state: "detached", timeout: 10_000 }).catch(() => {});
   const keyed = (await sessions()).filter((s) => s.autonomous);
   check("a second, separate one launches", d.sent.length === 1 && keyed.length === 1 && !(await open(d)), `${d.sent.length} sent, ${keyed.length} run`);
+  await d.close();
+
+  console.log("8. what each mode is said to do, and a Monitor gate (DRY-126)");
+  await reset();
+  const rarely = {
+    auto: "let the CLI judge each call, asking only when it or your ask rules say so",
+    bypassPermissions: "run everything, asking only when the CLI or your ask rules say so",
+    dontAsk: "never ask",
+  };
+  for (const [mode, will] of Object.entries(rarely)) {
+    await host(mode, 7 * MINUTE);
+    d = await desk(browser);
+    await ticket(d, "SWY-12");
+    const picker = await d.page.locator(`${panel} select.runmode`).getAttribute("title");
+    check(`host ${mode}: the picker's title`, picker === `Unattended runs will ${will} (host default: ${mode})`, picker ?? "");
+    const button = (await run(d).getAttribute("title")) ?? "";
+    check(`host ${mode}: the run button's title`, button.endsWith(`Will ${will} (host default: ${mode}).`), button);
+    await d.close();
+  }
+  await host("manual", 7 * MINUTE);
+  d = await desk(browser);
+  await ticket(d, "SWY-12");
+  const option = await d.page.locator(`${panel} select.runmode option[value=auto]`).innerText();
+  check("the picker's option for auto", option.trim() === "Rarely ask", option);
+  const box = (await d.page.locator(`${panel} label.autotoggle`).first().getAttribute("title")) ?? "";
+  check("the Auto checkbox's title", box.endsWith("the CLI judges each call, asking only when it or your ask rules say so"), box);
+  await d.close();
+
+  await reset();
+  d = await desk(browser);
+  const said = {
+    manual: "asks about everything",
+    acceptEdits: "edits freely, asks before running commands",
+    auto: "the CLI judges each call, asking only when it or your ask rules say so (auto)",
+    bypassPermissions: "runs everything, asking only when the CLI or your ask rules say so (bypassPermissions)",
+    dontAsk: "never asks (dontAsk)",
+  };
+  const start = async (ticketKey: string, permissionMode: string): Promise<string> => {
+    const res = await fetch(`${API}/api/sessions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        command: "claude",
+        cwd: `${VERIFY}/repo`,
+        ticket: ticketKey,
+        autonomous: true,
+        acceptGates: true,
+        permissionMode,
+      }),
+    });
+    return ((await res.json()) as { session: SessionInfo }).session.id;
+  };
+  let n = 0;
+  for (const [mode, line] of Object.entries(said)) {
+    const key = `RIG-${++n}`;
+    const id = await start(key, mode);
+    const card = d.page.locator(`.rail .card[title^="${key} "]`);
+    await card.waitFor({ state: "attached", timeout: 15_000 }).catch(() => {});
+    const title = (await card.count()) ? ((await card.getAttribute("title")) ?? "") : "no card";
+    check(`rail tooltip, ${mode}`, title.split("\n")[1] === line, title.split("\n")[1] ?? title);
+    if (mode === "auto") await shot(d, `${name}-rail`, ".rail");
+    await fetch(`${API}/api/sessions/${id}/kill`, { method: "POST" });
+  }
+
+  await reset();
+  const gated = await start("RIG-9", "manual");
+  // Once the rail knows the session, the gate panel can say where it is.
+  await d.page.locator('.rail .card[title^="RIG-9 "]').waitFor({ state: "attached", timeout: 15_000 }).catch(() => {});
+  const gate = ".rail > .panel";
+  const command = "tail -f build.log";
+  const cases: [string, string, Record<string, unknown>, string][] = [
+    ["persistent, with a timeout", "Monitor", { persistent: true, timeout_ms: 5 * MINUTE }, "Persistent: keeps running until the session ends or the agent stops it. Its timeout (5 minutes) is ignored."],
+    ["persistent, no timeout", "Monitor", { persistent: true }, "Persistent: keeps running until the session ends or the agent stops it."],
+    ["not persistent", "Monitor", { persistent: false, timeout_ms: 90_000 }, "Not persistent: stops after 1 minute 30 seconds."],
+    ["persistent absent", "Monitor", { timeout_ms: 60 * MINUTE }, "Not persistent: stops after 1 hour."],
+    ["both absent", "Monitor", {}, "Not persistent. No timeout given."],
+    ["a timeout under a second", "Monitor", { timeout_ms: 500 }, "Not persistent: stops after 500 ms."],
+    ["a timeout that is text", "Monitor", { timeout_ms: "soon" }, 'Not persistent. timeout_ms is "soon", not a length of time.'],
+    ["a negative timeout", "Monitor", { persistent: true, timeout_ms: -1 }, "Persistent: keeps running until the session ends or the agent stops it. timeout_ms is -1, not a length of time."],
+    ["persistent that is text", "Monitor", { persistent: "false", timeout_ms: 1000 }, 'persistent is "false", not true or false. Timeout: 1 second.'],
+    ["a long odd value is cut", "Monitor", { persistent: "x".repeat(200) }, `persistent is "${"x".repeat(39)}…, not true or false.`],
+    ["nulls read as absent", "Monitor", { persistent: null, timeout_ms: null }, "Not persistent. No timeout given."],
+    ["another tool with the same fields", "Bash", { persistent: true, timeout_ms: 1000 }, ""],
+  ];
+  for (const [what, tool, fields, want] of cases) {
+    const held = fetch(`${API}/hook/pretooluse`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-drydock-session": gated },
+      body: JSON.stringify({ tool_name: tool, tool_input: { command, ...fields }, permission_mode: "default" }),
+    }).catch(() => null);
+    await d.page.waitForSelector(`${gate} .actions button.approve`, { timeout: 15_000 });
+    const line = d.page.locator(`${gate} .monitor`);
+    const text = (await line.count()) ? (await line.innerText()).trim() : "";
+    const shown = (await d.page.locator(`${gate} .blob`).innerText()).trim();
+    check(`gate, ${what}`, text === want && shown === command, text || "no line");
+    if (what === "persistent, with a timeout") await shot(d, `${name}-monitor-persistent`, gate);
+    if (what === "not persistent") await shot(d, `${name}-monitor-timed`, gate);
+    await d.page.locator(`${gate} button.approve`).click();
+    await d.page.waitForSelector(gate, { state: "detached", timeout: 15_000 });
+    await held;
+  }
   await d.close();
 }
 
