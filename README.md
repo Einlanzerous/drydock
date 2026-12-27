@@ -345,6 +345,10 @@ no per-repo setup.
   waits an hour (not the supervised 300s) and is then explicitly **denied with a
   reason** and the run ended, because the alternative — the CLI falling back to
   its own prompt inside a PTY nobody can see — is a run that looks busy forever.
+  Because a run in `manual` or `acceptEdits` stops at its first command,
+  **starting one takes a confirmation** (DRY-96): `POST /api/sessions` answers
+  422 `mode_asks` unless it carries `acceptGates: true`, and the launch panel
+  asks for a second press.
   Every run that ends writes a **handoff document** (`~/.drydock/runs`) and, when
   the tracker supports comments, posts a line on the ticket pointing at it.
   Clicking a card offers **Watch** (a window, still autonomous) or **Take over**

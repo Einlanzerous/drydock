@@ -11,15 +11,21 @@ DRYDOCK_PORT=4399 DRYDOCK_AUTONOMOUS_PERMISSION_TIMEOUT_MS=25000 \
 
 curl -s -X POST localhost:4399/api/sessions -H 'Content-Type: application/json' \
   -d '{"command":"claude","repo":"drydock","ticket":"DRY-1","autonomous":true,
+       "acceptGates":true,
        "input":"Run this exact bash command and nothing else: echo hi"}'
 ```
+
+`acceptGates` is there because an unattended run in a mode that asks is refused
+with `422 mode_asks` without it (`dry-96-unattended-gates.md`).
 
 Then watch `/api/sessions`: `activity` fills in, `pendingPermissions` goes to 1,
 and 25s later `failure` appears and `handoff` names a file.
 
 **Verify all three permission postures**, because each one changes which tools
 reach the gate at all (`DRYDOCK_AUTONOMOUS_PERMISSION_MODE`, or the launch
-panel's picker):
+panel's picker). To set the mode per request, add `"permissionMode":"auto"` (or
+another from the table) to the body above, and leave `acceptGates` in: it is
+ignored in a mode that doesn't ask.
 
 | mode | Bash / WebFetch | Edit / Write |
 |---|---|---|

@@ -274,15 +274,19 @@ const cards = computed<Card[]>(() =>
 function cardTitle(card: Card): string {
   const started = new Date(card.session.createdAt).toLocaleTimeString();
   const lines = [`${card.label} · ${card.state} · started ${started}`];
-  // Worth saying plainly: in a hands-off mode this run will never ask you
-  // anything, so a rail that only ever shows it working is the whole truth
-  // rather than a gate you haven't noticed.
+  // Worth saying plainly how often this run will interrupt. Only `dontAsk`
+  // never does; `auto` and `bypassPermissions` still raise the odd gate (DRY-126).
+  const mode = card.session.permissionMode;
   lines.push(
-    card.session.permissionMode === "manual"
+    mode === "manual"
       ? "asks about everything"
-      : card.session.permissionMode === "acceptEdits"
+      : mode === "acceptEdits"
         ? "edits freely, asks before running commands"
-        : `never asks (${card.session.permissionMode})`,
+        : mode === "auto"
+          ? "the CLI judges each call, asking only when it or your ask rules say so (auto)"
+          : mode === "bypassPermissions"
+            ? "runs everything, asking only when the CLI or your ask rules say so (bypassPermissions)"
+            : `never asks (${mode})`,
   );
   if (card.session.worktree) lines.push(`worktree ${card.session.worktree}`);
   if (card.session.failure?.reason) lines.push(`failed: ${card.session.failure.reason}`);

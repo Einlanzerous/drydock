@@ -228,7 +228,7 @@ async function gateId(d: Daemon, id: string): Promise<string | undefined> {
 /** A real hook raises a gate, and the answer reaches it. */
 async function roundTrip(label: string, host: string, auth: boolean, dial?: string, extra: Record<string, string> = {}, autonomous = false) {
   const d = await start(host, auth, dial, extra);
-  const s = await session(d, { args: ["--stub-gate"], autonomous });
+  const s = await session(d, { args: ["--stub-gate"], autonomous, acceptGates: autonomous });
   const raised = await until(async () => (await gates(d, s.id)) === 1);
   check(`${label}: the hook raises a gate`, !!raised, `agent was told ${s.url}`);
   if (raised) {

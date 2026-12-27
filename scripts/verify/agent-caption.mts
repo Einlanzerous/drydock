@@ -125,7 +125,7 @@ try {
   const res = await fetch(`${API}/api/sessions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ command: "claude", cwd: `${VERIFY}/cwd`, autonomous: true }),
+    body: JSON.stringify({ command: "claude", cwd: `${VERIFY}/cwd`, autonomous: true, acceptGates: true }),
   });
   const id = ((await res.json()) as SpawnResponse).session.id;
 
@@ -142,7 +142,7 @@ try {
 
   console.log("2. the autonomous report matcher");
   const settings = JSON.parse(
-    fs.readFileSync(`${VERIFY}/tmp/drydock-claude-settings-autonomous.json`, "utf8"),
+    fs.readFileSync(`${SESSIONS}hooks/drydock-claude-settings-autonomous.json`, "utf8"),
   ) as { hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
   const report = settings.hooks.PreToolUse.find((h) => h.hooks[0].command.includes("/hook/activity"));
   const names = report?.matcher.split("|") ?? [];

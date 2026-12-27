@@ -328,7 +328,7 @@ async function stubTier(): Promise<void> {
 
   console.log("\n2. an unattended run");
   {
-    const id = await spawn({ autonomous: true });
+    const id = await spawn({ autonomous: true, acceptGates: true });
     await fire(id, "PreToolUse", TOOL, { note: "quiet" }, { tool_use_id: "toolu_quiet" }).done;
     const quiet = await rows(id);
     check(
@@ -354,7 +354,7 @@ async function stubTier(): Promise<void> {
   }
 
   {
-    const id = await spawn({ autonomous: true });
+    const id = await spawn({ autonomous: true, acceptGates: true });
     const window = attach(id);
     await window.ready;
     const first = await ask(id, "twin", {});
@@ -404,7 +404,7 @@ async function stubTier(): Promise<void> {
     await kill(id);
   }
   {
-    const id = await spawn({ autonomous: true });
+    const id = await spawn({ autonomous: true, acceptGates: true });
     const held = fire(id, "PermissionRequest", TOOL, { note: "alone" });
     await opens(id);
     await stop(daemon);
@@ -416,7 +416,7 @@ async function stubTier(): Promise<void> {
 
   console.log("\n4. the other tools that prompt");
   for (const autonomous of [false, true]) {
-    const id = await spawn({ autonomous });
+    const id = await spawn({ autonomous, acceptGates: autonomous });
     const { hooks } = settingsOf(id);
     const hits = (event: string, tool: string): number => (hooks[event] ?? []).filter((e) => matches(e.matcher, tool)).length;
     const wrong = (tools: string[], want: number): string =>
@@ -472,7 +472,7 @@ async function stubTier(): Promise<void> {
     await kill(id);
   }
   {
-    const id = await spawn({ autonomous: true });
+    const id = await spawn({ autonomous: true, acceptGates: true });
     await fire(id, "PreToolUse", "WebSearch", { query: "b" }, { tool_use_id: "toolu_search" }).done;
     const held = fire(id, "PermissionRequest", "WebSearch", { query: "b" });
     await opens(id);
@@ -490,7 +490,7 @@ async function stubTier(): Promise<void> {
   {
     // A short timeout: the lifetime must not shrink with it.
     daemon = await start(true, GATE_MS);
-    const id = await spawn({ autonomous: true });
+    const id = await spawn({ autonomous: true, acceptGates: true });
     const hook = (settingsOf(id).hooks.PermissionRequest ?? [])[0]?.hooks[0];
     const maxTime = Number(/ -m (\d+) /.exec(hook?.command ?? "")?.[1] ?? 0);
     check("curl waits a day, and the CLI longer than curl", maxTime >= 24 * 60 * 60 && (hook?.timeout ?? 0) > maxTime, `-m ${maxTime}`);
@@ -671,7 +671,7 @@ async function answeredTwice(): Promise<void> {
   window.close();
   await kill(id);
 
-  const run = await spawn({ autonomous: true });
+  const run = await spawn({ autonomous: true, acceptGates: true });
   const denied = await fire(run, "PreToolUse", "Bash", cmd("u"), { tool_use_id: "toolu_u" }).done;
   check(
     "an unattended timeout denies",
@@ -704,7 +704,7 @@ async function realTier(): Promise<void> {
 
   console.log("\n6. real CLI, unattended, approved from Drydock");
   {
-    const id = await real({ autonomous: true, input: PROMPT });
+    const id = await real({ autonomous: true, acceptGates: true, input: PROMPT });
     const window = attach(id);
     await window.ready;
     check("the prompt raises a gate", (await opens(id, 40_000)) === true && !ran());
@@ -718,7 +718,7 @@ async function realTier(): Promise<void> {
 
   console.log("\n7. real CLI, unattended, nobody answers");
   {
-    const id = await real({ autonomous: true, input: PROMPT });
+    const id = await real({ autonomous: true, acceptGates: true, input: PROMPT });
     const failed = await until(async () => (await info(id))?.failure, 60_000);
     check("the run times out and fails", failed?.reason.includes(TOOL) === true, failed?.reason ?? "no failure");
     check("the tool never ran", !ran());
@@ -728,7 +728,7 @@ async function realTier(): Promise<void> {
 
   console.log("\n8. real CLI, unattended, already allowed");
   {
-    const id = await real({ autonomous: true, input: PROMPT }, ["--allowedTools", TOOL]);
+    const id = await real({ autonomous: true, acceptGates: true, input: PROMPT }, ["--allowedTools", TOOL]);
     const window = attach(id);
     await window.ready;
     check("it runs", (await runs(40_000)) === true);
@@ -769,7 +769,7 @@ async function realTier(): Promise<void> {
   console.log("\n11. real CLI, unattended, a web search nobody answers");
   const SEARCH = "Call the WebSearch tool once with the query: drydock. If you have to load it with ToolSearch first, do. Then reply with the word done.";
   {
-    const id = await real({ autonomous: true, input: SEARCH });
+    const id = await real({ autonomous: true, acceptGates: true, input: SEARCH });
     check("the prompt raises a gate", (await opens(id, 40_000)) === true);
     const failed = await until(async () => (await info(id))?.failure, 40_000);
     check("the run times out and fails", failed?.reason.includes("WebSearch") === true, failed?.reason ?? "no failure");
@@ -779,7 +779,7 @@ async function realTier(): Promise<void> {
 
   console.log("\n12. real CLI, unattended, a web search already allowed");
   {
-    const id = await real({ autonomous: true, input: SEARCH }, ["--allowedTools", "WebSearch"]);
+    const id = await real({ autonomous: true, acceptGates: true, input: SEARCH }, ["--allowedTools", "WebSearch"]);
     const window = attach(id);
     await window.ready;
     const search = async () => (await rows(id)).find((row) => row.tool === "WebSearch");
@@ -795,7 +795,7 @@ async function realTier(): Promise<void> {
     // Only the file holds the word, so only a Read that ran can put it on screen.
     const word = `kelp${process.pid}`;
     fs.writeFileSync(`${VERIFY}/outside.txt`, `${word}\n`);
-    const id = await real({ autonomous: true, input: `Use the Read tool, and no other, on ${VERIFY}/outside.txt and reply with the word in it.` });
+    const id = await real({ autonomous: true, acceptGates: true, input: `Use the Read tool, and no other, on ${VERIFY}/outside.txt and reply with the word in it.` });
     const window = attach(id);
     await window.ready;
     check("the prompt raises a gate", (await opens(id, 40_000)) === true && !window.seen.output.includes(word));
@@ -830,7 +830,7 @@ async function realTier(): Promise<void> {
 
   console.log("\n14. real CLI, unattended, a plan approved from Drydock");
   {
-    const id = await planning({ autonomous: true, input: PLAN });
+    const id = await planning({ autonomous: true, acceptGates: true, input: PLAN });
     const window = attach(id);
     await window.ready;
     await approveOthers(id, window, () => waitingPlan(id));
@@ -843,7 +843,7 @@ async function realTier(): Promise<void> {
 
   console.log("\n15. real CLI, unattended, a plan approved in the terminal");
   {
-    const id = await planning({ autonomous: true, input: PLAN });
+    const id = await planning({ autonomous: true, acceptGates: true, input: PLAN });
     const window = attach(id);
     await window.ready;
     await approveOthers(id, window, () => waitingPlan(id));
@@ -893,7 +893,7 @@ async function realTier(): Promise<void> {
   ] as const) {
     console.log(`\n${n}. real CLI, unattended, ${what}`);
     const file = `${VERIFY}/touched-${n}`;
-    const id = await real({ autonomous: true, input: prompt.replace("FILE", file) });
+    const id = await real({ autonomous: true, acceptGates: true, input: prompt.replace("FILE", file) });
     const window = attach(id);
     await window.ready;
     const count = await approveAll(id, window, () => fs.existsSync(file));

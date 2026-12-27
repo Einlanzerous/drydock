@@ -27,7 +27,7 @@
 // nothing is lost if you never look.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CONFIG } from "./config.js";
+import { CONFIG, isHandsOff, modeName } from "./config.js";
 import { log } from "./log.js";
 import { expandHome } from "./repos.js";
 import type { PtySession, RunEndReason } from "./session.js";
@@ -68,6 +68,26 @@ function outcomeLine(session: PtySession, reason: RunEndReason): string {
 }
 
 /**
+ * What the run could do without asking (DRY-96): the mode it was launched in,
+ * and the last one the CLI reported if that is another one.
+ */
+function modeLines(session: PtySession): string[] {
+  const modes = session.permissionModes;
+  if (!modes) return [];
+  // DRY-126: of the hands-off modes only `dontAsk` never asks.
+  const often = (mode: string): string => {
+    if (mode === "dontAsk") return "never asks";
+    return isHandsOff(mode) ? "asks only when the CLI or your `ask` rules say so" : "asks before commands";
+  };
+  const say = (mode: string): string => `${modeName(mode)} (${often(mode)})`;
+  const lines = [`- Permission mode: ${say(modes.launch)}`];
+  if (modes.reported && modes.reported !== modes.launch) {
+    lines.push(`- Last reported by the CLI: ${say(modes.reported)}`);
+  }
+  return lines;
+}
+
+/**
  * Write the handoff document and return its path.
  *
  * Deliberately synchronous. This runs from a run-end notification inside the
@@ -95,6 +115,7 @@ function writeHandoff(session: PtySession, reason: RunEndReason, at: number): st
     `- Started: ${new Date(info.createdAt).toISOString()}`,
     `- Ended: ${new Date(at).toISOString()} (${elapsed(at - info.createdAt)})`,
     `- Command: ${[info.command, ...info.args].join(" ")}`,
+    ...modeLines(session),
     `- Working dir: ${info.cwd}`,
     info.worktree ? `- Worktree: ${info.worktree} (branch \`${info.branch}\`)` : null,
     info.failure?.lastLine ? `- Last output line: \`${info.failure.lastLine}\`` : null,

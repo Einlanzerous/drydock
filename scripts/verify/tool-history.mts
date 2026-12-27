@@ -339,7 +339,7 @@ async function main(): Promise<void> {
   console.log("\n1. coverage says which calls a session reports");
   {
     const supervised = await spawn();
-    const autonomous = await spawn({ autonomous: true });
+    const autonomous = await spawn({ autonomous: true, acceptGates: true });
     const shell = await spawn({ command: "/bin/sh", args: ["-c", "sleep 600"] });
     const a = await tools(supervised);
     check("route answers 200 with an empty list", a.status === 200 && a.calls.length === 0, a.status);
@@ -352,7 +352,7 @@ async function main(): Promise<void> {
 
   console.log("\n2. newest first, capped");
   {
-    const id = await spawn({ autonomous: true });
+    const id = await spawn({ autonomous: true, acceptGates: true });
     const stream = await events();
     for (let i = 0; i < 60; i++) {
       await report(id, { tool: "Read", input: { file_path: `/w/file-${i}.ts` }, id: `toolu_order${i}` });
@@ -426,7 +426,7 @@ async function main(): Promise<void> {
     stream.close();
     await kill(id);
 
-    const run = await spawn({ autonomous: true });
+    const run = await spawn({ autonomous: true, acceptGates: true });
     const held = await gate(run, { tool: "Bash", input: { command: "bun test" }, id: "toolu_auto" });
     const timed = (await tools(run)).calls[0];
     check(
@@ -518,7 +518,7 @@ async function main(): Promise<void> {
       { tool: "mcp__x__y", input: { apiKey: S.gh, note: S.content } },
     ];
     // Both doors: the gate (hands-off, so nothing is held) and the report hook.
-    const id = await spawn({ autonomous: true });
+    const id = await spawn({ autonomous: true, acceptGates: true });
     const stream = await events();
     for (const c of calls) await gate(id, { ...c, mode: "bypassPermissions" });
     for (const c of calls) await report(id, c);

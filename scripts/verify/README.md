@@ -3535,3 +3535,56 @@ fifteen for foreign callers.
 
 Against the first cut of this change (`3e18b58`), which took whatever connected
 first and added to a list: **86 passed, 8 failed**.
+
+## An unattended run in a mode that asks (DRY-96)
+
+Run both when touching the spawn route's mode or `acceptGates` handling,
+`launchPermissionMode`, the handoff's mode lines, or the launch panel's two run
+buttons.
+
+### unattended-gates.mts
+
+The daemon's half: what is refused and that nothing is made, what starts as
+before, how a gated run ends, and the mode in the handoff. Starts its own daemons
+on :4470 and :4471 (`PORT` / `PORT2`), with a stand-in `claude` and a 4s gate
+timeout.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/unattended-gates.mts)
+```
+
+Section 6 asks a real `claude` what mode each set of flags puts it in and holds
+the daemon to it. The prompt is blocked by the hook that reads the mode, so no
+model is called. `STUB_ONLY=1` skips it. `REAL_CWD` must be a directory the CLI
+already trusts, and it defaults to this checkout. Cases with a skip-permissions
+flag run with `-p`, because an interactive CLI asks to accept bypass mode.
+
+**80 passed** is the full run, on 2.1.358.
+
+`DAEMON_ROOT` against the unpatched daemon (`831ad58`): **36 passed, 44 failed**.
+
+### unattended-panel.mts
+
+The panel, in Chromium and Firefox: the warning, the second press, a host whose
+mode changed behind an open page, and an answer that is held back or arrives after
+the panel moved on, and a held key. Also what the picker, the rail tooltip and
+the Auto checkbox say each mode does, and the line the rail's gate panel adds
+for a `Monitor` call (DRY-126). Starts its own daemon on :4480 (`PORT`) and Vite on :4481
+(`SHELL_PORT`). `bunx playwright install chromium firefox` once per machine.
+
+```sh
+node --import tsx scripts/verify/unattended-panel.mts
+```
+
+**146 passed** (73 a browser). `SHOTS=<dir>` also writes screenshots.
+
+`SHELL_ROOT` against the unpatched shell (`831ad58`): **8 passed, 10 failed**.
+Each browser stops partway, at the first thing that isn't there.
+
+Against the panel from before held Enter was ignored (`3796474`): **98 passed,
+42 failed**, four of them a held Enter launching the run and the rest DRY-126's.
+
+Against the shell from before DRY-126 (`528c0d9`): **108 passed, 38 failed**.
+
+A browser has twice stopped at the 20 s wait for the sidebar, at least once on a
+loaded host (load average about 18). The cause isn't known; rerun it alone.

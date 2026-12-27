@@ -91,6 +91,32 @@ const HANDS_OFF_MODES = new Set(["bypassPermissions", "auto", "dontAsk"]);
 export const isHandsOff = (mode: string): boolean => HANDS_OFF_MODES.has(mode);
 
 /**
+ * The mode a `claude` is really started in, as its hooks will report it
+ * (DRY-96). `mode` is what the daemon puts in `--permission-mode`, ahead of the
+ * caller's `args`; the CLI then lets the caller's own flags win. Checked against
+ * 2.1.358: the last `--permission-mode` wins in either spelling, and
+ * `--dangerously-skip-permissions` beats all of them wherever it stands.
+ */
+export function launchPermissionMode(mode: PermissionMode, args: readonly unknown[]): string {
+  let effective: string = cliPermissionMode(mode);
+  let bypass = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") break; // what follows is the prompt, not a flag
+    if (arg === "--dangerously-skip-permissions") bypass = true;
+    else if (arg === "--permission-mode") effective = String(args[++i] ?? effective);
+    else if (typeof arg === "string" && arg.startsWith("--permission-mode=")) {
+      effective = arg.slice("--permission-mode=".length);
+    }
+  }
+  if (bypass) return "bypassPermissions";
+  return effective === "manual" ? "default" : effective;
+}
+
+/** A hook's mode under the name Drydock's settings and panel use for it. */
+export const modeName = (mode: string): string => (mode === "default" ? "manual" : mode);
+
+/**
  * Numeric knob where ZERO is a meaningful value rather than a typo.
  *
  * `num()` above rejects it, which is right for a cap or a budget — a scrollback
