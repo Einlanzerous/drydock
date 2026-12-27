@@ -3550,5 +3550,5 @@ Against the panel from before held Enter was ignored (`3796474`): **98 passed,
 
 Against the shell from before DRY-126 (`528c0d9`): **108 passed, 38 failed**.
 
-On a loaded host (load average above about 10) a browser can stop at the 20 s
-wait for the sidebar; rerun it alone.
+A browser has twice stopped at the 20 s wait for the sidebar, at least once on a
+loaded host (load average about 18). The cause isn't known; rerun it alone.
