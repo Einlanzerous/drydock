@@ -164,8 +164,9 @@ const runMode = ref<PermissionMode | "">("");
 const MODE_LABELS: Record<PermissionMode, string> = {
   manual: "ask about everything",
   acceptEdits: "edit freely, ask before running commands",
-  auto: "never ask",
-  bypassPermissions: "never ask",
+  // DRY-126: these two can still raise a gate, so neither says "never".
+  auto: "let the CLI judge each call, asking only when it or your ask rules say so",
+  bypassPermissions: "run everything, asking only when the CLI or your ask rules say so",
   dontAsk: "never ask",
 };
 
@@ -835,7 +836,7 @@ function jumpToThread(): void {
       <p v-if="asks" class="asks" role="status">{{ askWarning }}</p>
       <div class="actrow">
         <div class="opts">
-          <label class="autotoggle" title="Start the agent in auto (hands-off) permission mode — tools run without approval prompts">
+          <label class="autotoggle" title="Start the agent in auto (hands-off) permission mode: the CLI judges each call, asking only when it or your ask rules say so">
             <input type="checkbox" v-model="auto" />
             Auto
           </label>
@@ -850,7 +851,7 @@ function jumpToThread(): void {
             <option value="">Host default</option>
             <option value="manual">Ask about everything</option>
             <option value="acceptEdits">Edit freely, ask to run</option>
-            <option value="auto">Never ask</option>
+            <option value="auto">Rarely ask</option>
           </select>
           <!-- Only where there is somebody to be public TO (DRY-27). On a
                single-account daemon this is a control with one meaningful

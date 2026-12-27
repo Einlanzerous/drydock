@@ -72,6 +72,51 @@ const argument = computed(() => {
 });
 
 /**
+ * DRY-126: a `Monitor` call may leave a watch running long after the approval,
+ * and the command alone doesn't say so. The input is the model's, so a field
+ * can be missing or be anything at all. `timeout_ms` is ignored by the CLI when
+ * `persistent` is true.
+ */
+const monitor = computed<{ text: string; lasting: boolean } | null>(() => {
+  if (props.gate.tool !== "Monitor") return null;
+  const input = (props.gate.input ?? {}) as Record<string, unknown>;
+  const persistent = input.persistent ?? false;
+  const timeout = input.timeout_ms ?? undefined;
+  const span = typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 ? duration(timeout) : null;
+  const odd = timeout === undefined || span ? "" : ` timeout_ms is ${raw(timeout)}, not a length of time.`;
+  if (persistent === true) {
+    const ignored = span ? ` Its timeout (${span}) is ignored.` : odd;
+    return { text: `Persistent: keeps running until the session ends or the agent stops it.${ignored}`, lasting: true };
+  }
+  if (persistent === false) {
+    const stops = span ? `: stops after ${span}.` : timeout === undefined ? ". No timeout given." : `.${odd}`;
+    return { text: `Not persistent${stops}`, lasting: false };
+  }
+  const known = span ? ` Timeout: ${span}.` : odd;
+  return { text: `persistent is ${raw(persistent)}, not true or false.${known}`, lasting: true };
+});
+
+/** 90000 → "1 minute 30 seconds". */
+function duration(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  const total = Math.round(ms / 1000);
+  const parts: [number, string][] = [
+    [Math.floor(total / (60 * 60)), "hour"],
+    [Math.floor(total / 60) % 60, "minute"],
+    [total % 60, "second"],
+  ];
+  return parts
+    .filter(([n]) => n > 0)
+    .map(([n, unit]) => `${n} ${unit}${n === 1 ? "" : "s"}`)
+    .join(" ");
+}
+
+function raw(value: unknown): string {
+  const text = JSON.stringify(value) ?? String(value);
+  return text.length > 40 ? `${text.slice(0, 40)}…` : text;
+}
+
+/**
  * Clamped to five lines, and the footer states exactly what is hidden — lines
  * and bytes. That distinction is the point: it lets you tell "two more flags"
  * from "a 40KB heredoc" before deciding, which is precisely the judgement a
@@ -174,6 +219,8 @@ defineExpose({ cancelDenialIfOpen });
         {{ expanded ? "Show less" : "Show all" }}
       </button>
     </div>
+
+    <p v-if="monitor" class="monitor" :class="{ lasting: monitor.lasting }">{{ monitor.text }}</p>
 
     <div class="where">in {{ cwd }}</div>
 
@@ -396,6 +443,15 @@ defineExpose({ cancelDenialIfOpen });
   margin-top: 5px;
   font-size: 10.5px;
   color: #6b7684;
+}
+.monitor {
+  margin: 7px 0 0;
+  font-size: 11.5px;
+  color: #b9c3cf;
+  overflow-wrap: anywhere;
+}
+.monitor.lasting {
+  color: #e0a33c;
 }
 .where {
   margin-top: 7px;

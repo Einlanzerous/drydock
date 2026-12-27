@@ -255,6 +255,8 @@ async function handoff(id: string): Promise<string> {
   // The header alone: the transcript below it is not what is being asserted.
   return found?.split("## Transcript")[0] ?? "";
 }
+/** What the handoff says of `auto` and `bypassPermissions` (DRY-126). */
+const RARELY = "asks only when the CLI or your `ask` rules say so";
 const modeLines = (text: string): string =>
   text.split("\n").filter((l) => /^- (Permission mode|Last reported)/.test(l)).join(" | ");
 
@@ -397,7 +399,7 @@ async function handoffs(): Promise<void> {
     modeLines(await handoff(await a.spawn({ autonomous: true, ...body })));
 
   let lines = await run({ permissionMode: "auto" });
-  check("auto: named, does not ask", lines === "- Permission mode: auto (does not ask before commands)", lines);
+  check("auto: named, asks only now and then", lines === `- Permission mode: auto (${RARELY})`, lines);
   lines = await run({ permissionMode: "manual", acceptGates: true, args: ["--stub-silent"] });
   check("manual: named, asks", lines === "- Permission mode: manual (asks before commands)", lines);
   lines = await run({ permissionMode: "auto", acceptGates: true, args: ["--permission-mode=plan", "--stub-silent"] });
@@ -405,11 +407,11 @@ async function handoffs(): Promise<void> {
   lines = await run({ permissionMode: "acceptEdits", acceptGates: true, args: ["--stub-report=auto"] });
   check(
     "a hook reported another mode: both",
-    lines === "- Permission mode: acceptEdits (asks before commands) | - Last reported by the CLI: auto (does not ask before commands)",
+    lines === `- Permission mode: acceptEdits (asks before commands) | - Last reported by the CLI: auto (${RARELY})`,
     lines,
   );
   lines = await run({ permissionMode: "auto", args: ["--stub-subagent=plan"] });
-  check("a subagent's mode is not the session's", lines === "- Permission mode: auto (does not ask before commands)", lines);
+  check("a subagent's mode is not the session's", lines === `- Permission mode: auto (${RARELY})`, lines);
   const sh = await a.spawn({ autonomous: true, command: "/bin/sh", args: ["-c", "true"] });
   const other = await handoff(sh);
   check("not claude: no mode line", other.includes("- Command:") && modeLines(other) === "", modeLines(other));
@@ -424,7 +426,7 @@ async function handoffs(): Promise<void> {
   await sleep(3_500);
   await a.start();
   await a.kill(going);
-  const want = "- Permission mode: auto (does not ask before commands) | - Last reported by the CLI: dontAsk (does not ask before commands)";
+  const want = `- Permission mode: auto (${RARELY}) | - Last reported by the CLI: dontAsk (never asks)`;
   lines = modeLines(await handoff(going));
   check("after a restart, the reported mode survives", lines === want, lines);
   lines = modeLines(await handoff(gone));
