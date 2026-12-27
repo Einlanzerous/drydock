@@ -908,7 +908,9 @@ export class TicketRuns {
         const record = this.records.read(id);
         if (!record || this.runs.has(id) || Date.now() - record.created_at < KEEP_MS) continue;
         if (this.deps.manager.get(record.session_id)?.running) continue;
-        if (liveSessions(new Set([record.session_id]))?.size) continue;
+        // Off Linux there is nothing to ask, and no start gets past `check`.
+        const live = liveSessions(new Set([record.session_id]));
+        if (process.platform === "linux" && (!live || live.size > 0)) continue;
         if (record.worktree && !record.worktree.complete) continue;
         this.records.remove(id);
       } catch {

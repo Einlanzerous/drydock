@@ -9,8 +9,8 @@ no listener, and a running daemon whose supervisor went away. The caller heard
 ## The confirmed stop
 
 `confirmedStop(id)` in `daemon/src/supervisor/stop.ts`: find the session's
-processes, SIGTERM them, SIGKILL after 2 s, and answer within 5 s with `gone`,
-or with why not and what is left. It removes no files. DRY-139 calls it too.
+processes, SIGTERM them, SIGKILL after 2 s, and answer with `gone`, or with why
+not and what is left. It removes no files. DRY-139 calls it too.
 
 A process is the session's if it is the supervisor whose command line names
 `<id>.json`, or if walking up from it the first thing to name a session names
@@ -27,6 +27,57 @@ this one: a supervisor's command line, or `DRYDOCK_SESSION_ID`.
   copied index must not reach the original's agents).
 - **No `/proc`, no verdict** (`unsupported_host`). There the callers do what they
   did before, plus a SIGKILL to the supervisor they launched.
+
+## What bounds it (DRY-143)
+
+The wait for SIGKILL to work (3 s) used to be counted from the start of the
+stop. A daemon that stalled past it gave up without having sent SIGKILL, or, on
+a first look that ended late, reported survivors with an empty pid list.
+
+- **Counted from the first SIGKILL sent** (or refused), and only a look that
+  found something can end the stop as `survivors`, after signalling it. A stall
+  makes the answer late by its own length and changes nothing else. With nothing
+  to find, two empty looks still settle it.
+- **A look that throws is neither empty nor final.** It breaks a run of empty
+  looks, signals nothing further and is tried again. The stop ends as `could not
+  check` on a failed look that is 3 s past both SIGKILL (due or sent) and the
+  first failure since a look last found something, and is not the first to be
+  that late, so a stall that ends in a throw gets one more look. A look that
+  found something clears both: without that, one early failure made a later
+  stall final. An empty look clears neither, or looks alternating failed and
+  empty would never end.
+- **`detail` carries the elapsed time and the count of failed looks**, so a log
+  tells a stall from looks that threw. The first failure is logged.
+- **Bounded either way.** A process that cannot be signalled, one seen only now
+  and then, ever new ones and looks that keep failing all end in an answer.
+
+### Looking for a supervisor at boot
+
+`awaitStarting` and `stopUnreachable` ask `supervisorPids`, which used to throw
+and make `reclaim` skip the session, processes and all. It now looks up to ten
+times, 100 ms apart, and answers "unknown" rather than throwing. Unknown is not
+"none":
+
+- the wait for a starting supervisor goes on;
+- one that had listened is left alone, files kept, with an error in the log;
+- one that never listened goes to the confirmed stop, as it would either way.
+
+### Two failures whose cause is not established
+
+The harness failed twice on the host under load, once each:
+
+- 86 passed, 1 failed: `the next boot that can: index files gone — ended json
+  log sock tools`. Every process of the session was gone.
+- 83 passed, 4 failed: `never listened: supervisor gone`, `agent gone`, `what
+  the agent started is gone — supervisor agent child detached bare`, `index
+  files gone — json log`. `not adopted` passed.
+
+Neither reproduced in 28 further host runs, or in runs in containers. Three
+candidates fit: the clock give-up, a `/proc` read throwing inside
+`confirmedStop`, and one throwing in `supervisorPids` (which, injected, gives the
+second failure's exact checks). None has been observed causing either. DRY-143
+removes all three, which does not show that it fixes them. A repeat now prints
+the daemon's lines.
 
 ## The callers
 

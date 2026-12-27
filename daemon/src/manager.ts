@@ -423,12 +423,9 @@ export class SessionManager {
    */
   private async awaitStarting(meta: SessionMeta): Promise<SupervisorLink | undefined> {
     const deadline = Date.now() + CONFIG.spawnReadyMs;
-    while (
-      Date.now() < deadline &&
-      !readExitRecord(meta.id) &&
-      !hasListened(meta.id) &&
-      supervisorPids(meta.id).length > 0
-    ) {
+    while (Date.now() < deadline && !readExitRecord(meta.id) && !hasListened(meta.id)) {
+      // Only a look that worked and found none ends the wait (DRY-143).
+      if ((await supervisorPids(meta.id))?.length === 0) break;
       await new Promise((resolve) => setTimeout(resolve, 100));
       const link = await this.dialIndexed(meta);
       if (link) return link;
@@ -445,12 +442,15 @@ export class SessionManager {
   private async stopUnreachable(meta: SessionMeta): Promise<void> {
     // One that did listen and still runs is a session somebody may be relying
     // on, with its socket gone. Stopping it would be a guess.
-    const running = supervisorPids(meta.id);
-    if (running.length && hasListened(meta.id) && !meta.killedAt) {
-      log.error("a supervisor is running but cannot be reached — leaving it", {
-        id: meta.id,
-        supervisorPid: running.join(","),
-      });
+    const running = await supervisorPids(meta.id);
+    // Unknown counts as running: stopping it would be the worse guess (DRY-143).
+    if (running?.length !== 0 && hasListened(meta.id) && !meta.killedAt) {
+      log.error(
+        running
+          ? "a supervisor is running but cannot be reached — leaving it"
+          : "cannot tell whether a supervisor is running — leaving the session",
+        { id: meta.id, supervisorPid: running?.join(",") },
+      );
       return;
     }
     const stopped = await confirmedStop(meta.id);

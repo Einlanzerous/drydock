@@ -71,6 +71,7 @@ const HOLD_LISTEN = `${VERIFY}/hold-listen`;
 const NOKILL = `${VERIFY}/nokill`;
 const LINGER = `${VERIFY}/linger`;
 const SHORT_CHECKOUT = `${VERIFY}/short-checkout`;
+const BLIND = `${VERIFY}/blind`;
 const AGENT_MODE = `${VERIFY}/agent-mode`;
 for (const dir of [RAN, ORIGINS, REPOS, HOME]) fs.mkdirSync(dir, { recursive: true });
 
@@ -146,6 +147,7 @@ fs.writeFileSync(
   `${VERIFY}/preload.mjs`,
   `import fs from "node:fs";
 import net from "node:net";
+import { syncBuiltinESMExports } from "node:module";
 if (process.argv[1]?.includes("supervisor/main")) {
   const { listen } = net.Server.prototype;
   net.Server.prototype.listen = function (...args) {
@@ -158,6 +160,15 @@ if (process.argv[1]?.includes("supervisor/main")) {
   const later = globalThis.setTimeout;
   globalThis.setTimeout = (fn, ms, ...rest) =>
     later(fn, ms === 5 * 60 * 1000 && fs.existsSync(${JSON.stringify(SHORT_CHECKOUT)}) ? 3000 : ms, ...rest);
+  // A look at the process table that throws, as when out of descriptors.
+  const readdir = fs.readdirSync;
+  fs.readdirSync = (dir, ...rest) => {
+    if (dir === "/proc" && fs.existsSync(${JSON.stringify(BLIND)})) {
+      throw Object.assign(new Error("scandir EMFILE"), { code: "EMFILE" });
+    }
+    return readdir(dir, ...rest);
+  };
+  syncBuiltinESMExports();
   const kill = process.kill.bind(process);
   process.kill = (pid, signal) => {
     if ((signal === "SIGTERM" || signal === "SIGKILL") && fs.existsSync(${JSON.stringify(NOKILL)})) {
@@ -472,7 +483,7 @@ async function section(
   } catch (err) {
     check("the section ran to its end", false, String(err).slice(0, 300));
   } finally {
-    for (const f of [HOLD_FETCH, HOLD_CHECKOUT, HOLD_LISTEN, NOKILL, LINGER, SHORT_CHECKOUT]) drop(f);
+    for (const f of [HOLD_FETCH, HOLD_CHECKOUT, HOLD_LISTEN, NOKILL, LINGER, SHORT_CHECKOUT, BLIND]) drop(f);
     trackerMode = "up";
     for (const res of hung.splice(0)) res.destroy();
     for (const d of [...daemons]) await stop(d);
@@ -905,6 +916,13 @@ await section("company", { auth: "single" }, async (rig) => {
   fs.mkdirSync(dead, { recursive: true });
   const ghost = crypto.randomUUID();
   fs.writeFileSync(`${dead}/${ghost}.json`, JSON.stringify({ id: ghost, ticket: key, cwd: worktreeOf(key), worktree: worktreeOf(key) }));
+  // Unable to look, it cannot say they are dead.
+  touch(BLIND);
+  const blind = await preview(rig, key);
+  check("a look at the processes that fails: the preview refuses", blind.status === 200 && code(blind) === "session_live", show(blind));
+  got = await begin(rig, key);
+  check("and so does the start, as company and not as a fault", refusedWith(got, "session_live"), show(got));
+  drop(BLIND);
   got = await begin(rig, key);
   check("a dead daemon's session files refuse nothing", got.status === 201, show(got));
   fs.rmSync(dead, { recursive: true, force: true });
@@ -1240,7 +1258,8 @@ await section("unstopped", { auth: "single" }, async (rig) => {
   touch(NOKILL);
   endSupervisor(id);
   await pending;
-  await sleep(8000);
+  // A stop's own bound is not fixed: failed looks lengthen it (DRY-143).
+  await until(() => new RegExp(`could not stop the agent.*session=${id}`).test(file(`${VERIFY}/daemon.log`)), 30_000);
   const held = await lookUp(rig, body.run_id);
   check("while the agent can't be stopped the look-up says starting", held.json.state === "starting", show(held));
   check("and an error is logged with its pid", new RegExp(`could not stop the agent.*pid=.*${agentOf(id)?.pid}`).test(file(`${VERIFY}/daemon.log`)));
@@ -1384,6 +1403,10 @@ await section("crashes", { auth: "single" }, async (first) => {
   await sleep(500);
   const old = record(body.run_id)!;
   fs.writeFileSync(`${RECORDS}/${body.run_id}.json`, JSON.stringify({ ...old, created_at: Date.now() - 8 * 24 * 60 * 60 * 1000 }));
+  touch(BLIND);
+  rig = await crash(rig);
+  check("it is kept while the processes cannot be looked at", (await lookUp(rig, body.run_id)).status === 200);
+  drop(BLIND);
   rig = await crash(rig);
   check("a week-old record whose session is gone is deleted", (await lookUp(rig, body.run_id)).status === 404);
 });

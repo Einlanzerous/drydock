@@ -194,7 +194,13 @@ export function moveForward(wtPath: string, commit: string): void {
 /** Is a `git worktree add` for this path still running, ours or a dead daemon's? */
 export function addStillRunning(wtPath: string): boolean {
   if (process.platform !== "linux") return false;
-  return fs.readdirSync("/proc").some((pid) => {
+  let pids: string[];
+  try {
+    pids = fs.readdirSync("/proc");
+  } catch {
+    return true; // cannot tell, so leave the folder for a later try
+  }
+  return pids.some((pid) => {
     if (!/^\d+$/.test(pid)) return false;
     try {
       const argv = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");

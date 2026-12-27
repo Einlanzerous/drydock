@@ -11,7 +11,7 @@
 // RIG — nothing to start by hand, Linux only, no real CLI or tracker:
 //   (cd daemon && node --import tsx ../scripts/verify/confirmed-stop.mts)
 // Daemon on :4730 (PORT), a second one and the stub tracker on the two ports
-// after it. About a minute. The code under test signals processes, so while changing it run this
+// after it; it refuses to start if any of them is taken. About two minutes. The code under test signals processes, so while changing it run this
 // where /proc holds nothing else; the README has the container command.
 //
 // HOW TO MAKE IT FAIL (CLAUDE.md trap 5): DAEMON_ROOT=<an unpatched checkout>.
@@ -20,6 +20,8 @@ import { type ChildProcess, spawn as spawnChild } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import * as net from "node:net";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Detail, SessionInfo, SessionsResponse, SpawnResponse } from "./api.mjs";
@@ -38,6 +40,24 @@ const check = (n: string, ok: boolean, d: Detail = ""): void => {
   if (ok) passes++;
   else failures++;
 };
+
+/** The sessions of the section now running, to explain it by if it fails. */
+let current: string[] = [];
+let failedBefore = 0;
+
+/** Ends one section and starts the next. A failed one prints what was logged. */
+function section(title?: string): void {
+  if (failures > failedBefore) {
+    for (const file of fs.readdirSync(VERIFY).filter((f) => /^daemon-\d+\.log$/.test(f))) {
+      for (const line of fs.readFileSync(`${VERIFY}/${file}`, "utf8").split("\n")) {
+        if (current.some((id) => line.includes(id.slice(0, 12)))) console.log(`    ${file}: ${line}`);
+      }
+    }
+  }
+  failedBefore = failures;
+  current = [];
+  if (title) console.log(`\n${title}`);
+}
 
 async function until(fn: () => boolean | Promise<boolean>, ms = 5_000): Promise<boolean> {
   const end = Date.now() + ms;
@@ -58,11 +78,14 @@ const RAN = `${VERIFY}/ran/`;
 const RUNS = `${VERIFY}/runs`;
 /** While it exists the daemon cannot signal anything, so no stop is confirmed. */
 const NOKILL = `${VERIFY}/nokill`;
+/** How many of the daemon's listings of /proc are still to throw; -1 is all. */
+const BLIND = `${VERIFY}/blind`;
 for (const dir of ["bin", "tmp", "cwd", "ran", "runs"]) fs.mkdirSync(`${VERIFY}/${dir}`);
 
 fs.writeFileSync(
   `${VERIFY}/hold.mjs`,
   `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import path from "node:path";
 if (process.argv[1]?.includes("supervisor/main")) {
@@ -96,6 +119,15 @@ if (process.argv[1]?.includes("supervisor/main")) {
     }
     return kill(pid, signal);
   };
+  const readdir = fs.readdirSync;
+  fs.readdirSync = (...args) => {
+    const blind = ${JSON.stringify(BLIND)};
+    const left = args[0] === "/proc" && fs.existsSync(blind) ? Number(fs.readFileSync(blind, "utf8")) : 0;
+    if (!left) return readdir(...args);
+    fs.writeFileSync(blind, String(left - 1));
+    throw Object.assign(new Error("injected EIO"), { code: "EIO" });
+  };
+  syncBuiltinESMExports();
 }
 `,
 );
@@ -145,7 +177,9 @@ async function launch(opts: {
       DRYDOCK_LOG_FILE: logFile,
       DRYDOCK_RUNS_ROOT: `${VERIFY}/runs`,
       DRYDOCK_WORKTREES_ROOT: `${VERIFY}/worktrees`,
-      DRYDOCK_SPAWN_READY_MS: String(opts.readyMs ?? READY_MS),
+      // Long unless running out of time is the thing under test: a busy machine
+      // can take seconds to start a session that has to succeed (DRY-143).
+      DRYDOCK_SPAWN_READY_MS: String(opts.readyMs ?? 30 * 1000),
       ...opts.env,
     },
     stdio: ["ignore", "ignore", "ignore"],
@@ -225,6 +259,7 @@ async function arrived(dir = SESSIONS): Promise<Session> {
   }, 15_000);
   if (!id) throw new Error("no agent started");
   seen.add(id);
+  current.push(id);
   const [agent, child, detached, bare] = fs.readFileSync(RAN + id, "utf8").trim().split(" ").map(Number);
   for (const pid of [agent, child, detached, bare]) started.add(pid);
   const [supervisor] = supervisors(`${dir}${id}.json`);
@@ -337,11 +372,206 @@ const announced = (name: string, ticket: string, comments = 1): void =>
     handoffs(ticket) === 1 && count(ticket, "comment") === comments && count(ticket, "done") === 1, counts(ticket));
 const heardTooSoon = (ticket: string): string[] => heard.filter((h) => h.ticket === ticket).flatMap((h) => h.running);
 
-// --- the checks -------------------------------------------------------------
+// --- the stop, on processes of its own ----------------------------------------
+
+type Stop = typeof import("../../daemon/src/supervisor/stop.js").confirmedStop;
+
+/** A process that belongs to `id` by its environment, deaf to SIGTERM. */
+function deafProcess(id: string): number {
+  const child = spawnChild("sh", ["-c", "trap '' HUP TERM; exec sleep 600"], {
+    env: { PATH: process.env.PATH, DRYDOCK_SESSION_ID: id },
+    stdio: "ignore",
+    detached: true,
+  });
+  started.add(child.pid!);
+  return child.pid!;
+}
+
+/** As a daemon that is swapped out or suspended: nothing runs, timers included. */
+const stall = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+const nodeFs = createRequire(import.meta.url)("node:fs") as { readdirSync: (...args: unknown[]) => unknown };
+const readdir = nodeFs.readdirSync;
+
+/** Runs `during` with each listing of /proc passed through `look`. */
+async function listing<T>(look: (names: string[]) => string[], during: () => Promise<T>): Promise<T> {
+  nodeFs.readdirSync = (...args) => (args[0] === "/proc" ? look(readdir(...args) as string[]) : readdir(...args));
+  syncBuiltinESMExports();
+  try {
+    return await during();
+  } finally {
+    nodeFs.readdirSync = readdir;
+    syncBuiltinESMExports();
+  }
+}
+
+/** Runs `during` with every signal it sends noted, and refused if `refuse`. */
+async function signals<T>(
+  refuse: boolean,
+  during: () => Promise<T>,
+  sent: (signal: string) => void = () => {},
+): Promise<T> {
+  const kill = process.kill;
+  process.kill = (pid: number, signal?: string | number): true => {
+    if (signal === "SIGTERM" || signal === "SIGKILL") {
+      sent(signal);
+      if (refuse) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    }
+    return kill.call(process, pid, signal);
+  };
+  try {
+    return await during();
+  } finally {
+    process.kill = kill;
+  }
+}
+
+async function stalls(confirmedStop: Stop): Promise<void> {
+  const id = randomUUID();
+  const pid = deafProcess(id);
+  await sleep(100);
+  const sent: string[] = [];
+  const late = await signals(false, () => confirmedStop(id), (signal) => {
+    if (!sent.length) setTimeout(stall, 0, 6 * 1000);
+    sent.push(signal);
+  });
+  check("stalled past its deadline, it still sends SIGKILL", sent.includes("SIGKILL"), sent.join(" "));
+  check("and reports the process gone once it is", late.gone && !alive(pid), JSON.stringify(late));
+
+  let looks = 0;
+  const empty = await listing(
+    (names) => {
+      if (looks++ === 0) stall(6 * 1000);
+      return names;
+    },
+    () => confirmedStop(randomUUID()),
+  );
+  check("a first look that ends past the deadline reports no survivors", empty.gone, JSON.stringify(empty));
+}
+
+/** Nothing can be signalled; the answer must come all the same. */
+async function bounds(confirmedStop: Stop): Promise<void> {
+  const budget = { graceMs: 200, killWaitMs: 500 };
+  const hidden = new Set<string>();
+  let looks = 0;
+  let id = "";
+  const cases: [string, (names: string[]) => string[]][] = [
+    ["a process that cannot be killed", (names) => names],
+    ["one seen on every other look", (names) => (looks++ % 2 ? names.filter((n) => !hidden.has(n)) : names)],
+    ["new ones on every look", (names) => [...names, String(deafProcess(id))]],
+  ];
+  for (const [name, look] of cases) {
+    id = randomUUID();
+    const pid = deafProcess(id);
+    hidden.add(String(pid));
+    await sleep(100);
+    const before = Date.now();
+    const answer = await signals(true, () =>
+      listing(look, () => Promise.race([confirmedStop(id, budget), sleep(8 * 1000).then(() => undefined)])),
+    );
+    const took = Date.now() - before;
+    check(`${name}: it names what is left`,
+      !!answer && !answer.gone && answer.reason === "survivors" && answer.survivors.length > 0, JSON.stringify(answer));
+    check(`${name}: and answers within its bounds`, took >= 700 && took < 5 * 1000, `${took} ms`);
+    for (const p of started) {
+      // A dead one's pid may have been handed on, to a process we cannot read.
+      try {
+        if (alive(p) && fs.readFileSync(`/proc/${p}/environ`, "utf8").includes(id)) process.kill(p, "SIGKILL");
+      } catch {
+        /* not ours */
+      }
+    }
+  }
+}
+
+/** A look at /proc that throws (DRY-143): tried again, and never read as empty. */
+async function failedLooks(confirmedStop: Stop): Promise<void> {
+  const budget = { graceMs: 200, killWaitMs: 500 };
+  const unreadable = (): never => {
+    throw Object.assign(new Error("injected EIO"), { code: "EIO" });
+  };
+  /** Fails the listings `when` picks, counted from 0. */
+  const failing = async (
+    target: string,
+    when: (look: number) => boolean,
+  ): Promise<{ answer: Awaited<ReturnType<Stop>> | undefined; took: number }> => {
+    let looks = 0;
+    const before = Date.now();
+    const answer = await listing(
+      (names) => (when(looks++) ? unreadable() : names),
+      () => Promise.race([confirmedStop(target, budget), sleep(8 * 1000).then(() => undefined)]),
+    );
+    return { answer, took: Date.now() - before };
+  };
+
+  let id = randomUUID();
+  let pid = deafProcess(id);
+  await sleep(100);
+  const once = await failing(id, (look) => look === 0);
+  check("one look fails: the process is still stopped", !!once.answer?.gone && !alive(pid), JSON.stringify(once.answer));
+
+  const between = await failing(randomUUID(), (look) => look === 1);
+  check("one look fails after an empty one: the answer is still gone", !!between.answer?.gone, JSON.stringify(between.answer));
+
+  // Six seconds is past every deadline; `stalled` ends in a throw.
+  const stalled: [string, number[], number][] = [
+    ["a failed look that ends past the deadline, and another after it", [0, 1], 0],
+    ["a look fails, one works, then one stalls and fails", [0, 2], 2],
+    ["a look fails, then the next stalls and fails", [0, 1], 1],
+    ["a look fails, one works, then one stalls and fails, and so does the next", [0, 2, 3], 2],
+  ];
+  for (const [name, fail, slow] of stalled) {
+    const own = randomUUID();
+    const child = deafProcess(own);
+    await sleep(100);
+    let looks = 0;
+    const late = await listing(
+      (names) => {
+        const look = looks++;
+        if (look === slow) stall(6 * 1000);
+        return fail.includes(look) ? unreadable() : names;
+      },
+      () => confirmedStop(own),
+    );
+    check(`${name}: still stopped`, late.gone && !alive(child), JSON.stringify(late));
+  }
+
+  id = randomUUID();
+  pid = deafProcess(id);
+  await sleep(100);
+  const { answer: unkilled, took: spent } = await signals(true, () => failing(id, (look) => look % 2 === 1));
+  check("looks alternate failed and finding it, and it cannot be killed: it names what is left",
+    !!unkilled && !unkilled.gone && unkilled.survivors.includes(pid), JSON.stringify(unkilled));
+  check("looks alternate failed and finding it: and answers within its bounds", spent >= 700 && spent < 5 * 1000, `${spent} ms`);
+  process.kill(pid, "SIGKILL");
+
+  const cases: [string, (look: number) => boolean][] = [
+    ["every look fails", () => true],
+    ["looks alternate empty and failed", (look) => look % 2 === 1],
+  ];
+  for (const [name, when] of cases) {
+    const { answer, took } = await failing(randomUUID(), when);
+    check(`${name}: never gone, and says it could not check`,
+      !!answer && !answer.gone && /could not check: .*injected EIO \(after \d+ ms, [1-9]\d* failed looks\)/.test(answer.detail), JSON.stringify(answer));
+    check(`${name}: and answers within its bounds`, took >= 700 && took < 5 * 1000, `${took} ms`);
+  }
+}
+
+// --- the checks ---------------------------------------------------------------
 
 try {
-  console.log("\n1. a spawn that times out");
-  let daemon = await launch();
+  for (const port of [PORT, PORT + 1, PORT + 2]) {
+    const taken = await new Promise<boolean>((resolve) => {
+      const probe = net.connect(port, "127.0.0.1");
+      probe.once("connect", () => resolve(true)).once("error", () => resolve(false));
+      probe.once("close", () => probe.destroy());
+      setTimeout(() => probe.destroy(), 1000).unref();
+    });
+    if (taken) throw new Error(`something already listens on :${port}`);
+  }
+
+  section("1. a spawn that times out");
+  let daemon = await launch({ readyMs: 8 * 1000 });
   const bystander = await session();
   fs.writeFileSync(HOLD, "");
   const pending = request();
@@ -354,7 +584,9 @@ try {
   fs.rmSync(HOLD);
   reap(slow);
 
-  console.log("\n2. restarted while a supervisor was still starting");
+  section("2. restarted while a supervisor was still starting");
+  await stop(daemon);
+  daemon = await launch();
   fs.writeFileSync(HOLD, "");
   void request().catch(() => {});
   const starting = await arrived();
@@ -371,18 +603,20 @@ try {
   check("its index entry is kept", filesOf(starting).includes("json"), filesOf(starting).join(" "));
   reap(starting);
 
-  console.log("\n3. restarted, and it never listens");
+  section("3. restarted, and it never listens");
   fs.writeFileSync(HOLD, "");
   void request().catch(() => {});
   const stuck = await arrived();
   await stop(daemon, "SIGKILL");
-  daemon = await launch();
+  daemon = await launch({ readyMs: READY_MS });
   check("not adopted", !(await listed()).includes(stuck.id));
   allGone("never listened", stuck);
   fs.rmSync(HOLD);
   reap(stuck);
 
-  console.log("\n4. the supervisor is dead and the agent is not");
+  section("4. the supervisor is dead and the agent is not");
+  await stop(daemon);
+  daemon = await launch();
   const orphan = await session();
   // A daemon started from inside that session, with a session of its own.
   const nested = await launch({ port: PORT + 1, sessions: OTHER, env: { DRYDOCK_SESSION_ID: orphan.id } });
@@ -404,7 +638,7 @@ try {
   reap(theirs);
   await stop(again);
 
-  console.log("\n5. running, but its socket is gone");
+  section("5. running, but its socket is gone");
   const lost = await session();
   await stop(daemon);
   fs.unlinkSync(`${lost.dir}${lost.id.slice(0, 12)}.sock`);
@@ -413,13 +647,15 @@ try {
   check("its index entry is kept", filesOf(lost).includes("json"), filesOf(lost).join(" "));
   reap(lost);
 
-  console.log("\n6. the function itself");
+  section("6. the function itself");
   const module_ = path.join(ROOT, "daemon/src/supervisor/stop.ts");
   if (!fs.existsSync(module_)) {
     check("there is a confirmed stop to call", false);
   } else {
     for (const k of Object.keys(process.env)) if (k.startsWith("DRYDOCK_")) delete process.env[k];
     process.env.DRYDOCK_SESSIONS_DIR = SESSIONS;
+    // It logs a failed look, by default into the dev daemon's own file.
+    process.env.DRYDOCK_LOG_FILE = `${VERIFY}/in-process.log`;
     const { confirmedStop } = (await import(pathToFileURL(module_).href)) as typeof import("../../daemon/src/supervisor/stop.js");
 
     const nobody = await confirmedStop(randomUUID());
@@ -444,8 +680,12 @@ try {
     const mine = await session();
     // No daemon to see the ending and tidy up after it.
     await stop(daemon);
-    const left = await confirmedStop(mine.id, { graceMs: 0, killWaitMs: 0 });
-    check("out of time, it names what is left", !left.gone && left.reason === "survivors" && left.survivors.includes(mine.agent), JSON.stringify(left));
+    // Raced, so a stop with no bound fails here rather than hanging the run.
+    const left = await signals(true, () =>
+      Promise.race([confirmedStop(mine.id, { graceMs: 200, killWaitMs: 500 }), sleep(8 * 1000).then(() => undefined)]),
+    );
+    check("out of time, it names what is left",
+      !!left && !left.gone && left.reason === "survivors" && left.survivors.includes(mine.agent), JSON.stringify(left) ?? "no answer");
     const before = Date.now();
     const done = await confirmedStop(mine.id, { graceMs: 500, killWaitMs: 2000 });
     const took = Date.now() - before;
@@ -453,10 +693,13 @@ try {
     check("within its bounds", took >= 500 && took < 2500, `${took} ms`);
     check("the files are the caller's to remove", filesOf(mine).includes("json"));
     reap(mine);
+    await stalls(confirmedStop);
+    await bounds(confirmedStop);
+    await failedLooks(confirmedStop);
   }
   reap(bystander);
 
-  console.log("\n7. the supervisor is killed while the daemon is up");
+  section("7. the supervisor is killed while the daemon is up");
   await new Promise<void>((resolve) => stub.listen(PORT + 2, "127.0.0.1", resolve));
   daemon = await launch({ env: tracker });
   const killed = await run();
@@ -471,7 +714,7 @@ try {
   allGone("killed under a live daemon", killed);
   reap(killed);
 
-  console.log("\n8. the same with an exit record: it ended by itself");
+  section("8. the same with an exit record: it ended by itself");
   const ended = await run();
   fs.writeFileSync(`${SESSIONS}${ended.id}.exit.json`, JSON.stringify({ protocol: 1, exitCode: 0, endedAt: Date.now() }));
   process.kill(ended.supervisor, "SIGKILL");
@@ -482,7 +725,7 @@ try {
   check("its index files are gone", filesOf(ended).length === 0, filesOf(ended).join(" "));
   reap(ended);
 
-  console.log("\n9. a kill request while it is being stopped");
+  section("9. a kill request while it is being stopped");
   const pressed = await run();
   process.kill(pressed.supervisor, "SIGKILL");
   await sleep(700);
@@ -496,7 +739,7 @@ try {
   allGone("stopped by hand", pressed);
   reap(pressed);
 
-  console.log("\n10. the daemon is shut down while it is being stopped");
+  section("10. the daemon is shut down while it is being stopped");
   const cut = await run();
   process.kill(cut.supervisor, "SIGKILL");
   await sleep(700);
@@ -509,9 +752,7 @@ try {
   reap(cut);
 
   for (const deaf of [false, true]) {
-    console.log(deaf
-      ? "\n12. running but unreachable, and it cannot be stopped"
-      : "\n11. it cannot be stopped");
+    section(deaf ? "12. running but unreachable, and it cannot be stopped" : "11. it cannot be stopped");
     const s = await run();
     fs.writeFileSync(NOKILL, "");
     if (deaf) fs.writeFileSync(`${VERIFY}/deaf-${s.id}`, "");
@@ -536,7 +777,7 @@ try {
     reap(s);
   }
 
-  console.log("\n13. running but unreachable while the daemon is up");
+  section("13. running but unreachable while the daemon is up");
   const mute = await run();
   fs.writeFileSync(`${VERIFY}/deaf-${mute.id}`, "");
   const dropped = await ending(mute);
@@ -547,12 +788,78 @@ try {
   allGone("unreachable under a live daemon", mute);
   reap(mute);
   await stop(daemon);
+
+  section("14. restarted, and looks at /proc fail");
+  /** A daemon and sessions of this case's own, so no other's leftovers look. */
+  const blindDir = (n: number): string => `${VERIFY}/blind-sessions-${n}/`;
+  for (const [n, fails] of [[1, 3], [2, -1]]) {
+    const dir = blindDir(n);
+    daemon = await launch({ sessions: dir });
+    fs.writeFileSync(HOLD, "");
+    void request().catch(() => {});
+    const s = await arrived(dir);
+    await stop(daemon, "SIGKILL");
+    fs.writeFileSync(BLIND, String(fails));
+    if (fails > 0) {
+      daemon = await launch({ sessions: dir, readyMs: READY_MS });
+      allGone("never listened, a few looks fail", s);
+      fs.rmSync(HOLD);
+    } else {
+      daemon = await launch({
+        sessions: dir,
+        readyMs: 20_000,
+        // Well past the second or so the looks themselves take, or a daemon
+        // that stopped waiting would still find the socket.
+        during: async () => {
+          await sleep(4 * 1000);
+          fs.rmSync(HOLD);
+        },
+      });
+      check("still starting, every look fails: waited for and adopted", (await listed()).includes(s.id));
+      untouched("starting, unseen", s);
+    }
+    fs.rmSync(BLIND);
+    await stop(daemon);
+    reap(s);
+  }
+  for (const [n, fails] of [[3, 3], [4, -1]]) {
+    const dir = blindDir(n);
+    daemon = await launch({ sessions: dir });
+    const s = await session(PORT, dir);
+    await stop(daemon);
+    fs.unlinkSync(`${dir}${s.id.slice(0, 12)}.sock`);
+    fs.writeFileSync(BLIND, String(fails));
+    daemon = await launch({ sessions: dir });
+    const name = `had listened, ${fails > 0 ? "a few looks fail" : "every look fails"}`;
+    untouched(name, s);
+    check(`${name}: its index entry is kept`, filesOf(s).includes("json"), filesOf(s).join(" "));
+    const line = fails > 0
+      ? `cannot be reached — leaving it id=${s.id} supervisorPid=${s.supervisor}`
+      : `cannot tell whether a supervisor is running — leaving the session id=${s.id}`;
+    check(`${name}: and says why it was left`, logged(daemon, line));
+    fs.rmSync(BLIND);
+    await stop(daemon);
+    reap(s);
+  }
+  const dir = blindDir(5);
+  daemon = await launch({ sessions: dir });
+  const unseen = await session(PORT, dir);
+  await stop(daemon);
+  process.kill(unseen.supervisor, "SIGKILL");
+  await sleep(300);
+  fs.writeFileSync(BLIND, "3");
+  daemon = await launch({ sessions: dir });
+  allGone("supervisor dead, a few looks fail", unseen);
+  fs.rmSync(BLIND);
+  reap(unseen);
+  await stop(daemon);
 } catch (err) {
   console.error(err);
   failures++;
 } finally {
   if (fs.existsSync(HOLD)) fs.rmSync(HOLD);
   if (fs.existsSync(NOKILL)) fs.rmSync(NOKILL);
+  if (fs.existsSync(BLIND)) fs.rmSync(BLIND);
   stub.closeAllConnections();
   stub.close();
   for (const daemon of daemons) await stop(daemon, "SIGKILL");
@@ -565,7 +872,14 @@ try {
       /* gone */
     }
   }
-  if (failures && process.env.KEEP) console.log(`kept ${VERIFY}`);
+  section();
+  // A failure keeps the daemons' and supervisors' logs; KEEP=1 keeps everything.
+  if (failures && !process.env.KEEP) {
+    for (const entry of fs.readdirSync(VERIFY, { recursive: true, withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.name.endsWith(".log")) fs.rmSync(path.join(entry.parentPath, entry.name));
+    }
+  }
+  if (failures) console.log(`kept ${VERIFY}`);
   else fs.rmSync(VERIFY, { recursive: true, force: true });
 }
 console.log(`\n${passes} passed, ${failures} failed`);
