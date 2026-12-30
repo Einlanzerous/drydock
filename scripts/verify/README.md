@@ -3715,7 +3715,7 @@ throwaway Postgres, about three minutes. `DEFAULTS=1` runs the shipped numbers.
 | 40 checks | passed | checked in 30s (one password / accounts) |
 |---|---|---|
 | with the change | 40 | 153 / 154 at a 200ms interval; 33 / 33 as shipped |
-| `DAEMON_ROOT` at 5a1ea54 | 12 | 2533 / 2179, limit 156 |
+| `DAEMON_ROOT` at 6e2d489 | 12 | 2428 / 1047, limit 156 |
 
 The unpatched daemon fails 25 and skips the three checks that need the gate's
 own file (it reports one in their place).

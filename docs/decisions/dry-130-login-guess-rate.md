@@ -5,7 +5,7 @@
 `POST /api/auth/login` ran at most four checks at once and delayed the answer to
 a wrong one by up to 1.5s. The slot was free again before the delay started, and
 a sender needs no answer to have had a guess. The rate was the speed of scrypt:
-2,200 to 2,650 passwords checked in 30s, and the same flood kept the four slots
+1,000 to 2,650 passwords checked in 30s, and the same flood kept the four slots
 full, so the right password got a 429 most of the time.
 
 ## What bounds it now
