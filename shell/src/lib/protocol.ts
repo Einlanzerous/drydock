@@ -259,8 +259,8 @@ export type RunOrigin = "you" | "agent";
 
 /**
  * How much a session may do without asking (DRY-49). `manual` gates every
- * gated tool through Drydock; `acceptEdits` lets file edits pass but still
- * stops for Bash and WebFetch; the rest are hands-off, where Drydock raises no
+ * gated tool through Drydock; `acceptEdits` lets the CLI take edits inside the
+ * working directory but still stops for Bash and WebFetch; the rest are hands-off, where Drydock raises no
  * gate of its own and only the CLI's own prompt can.
  *
  * On the wire because the rail must not imply a run will ask you something

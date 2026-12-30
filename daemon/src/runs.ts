@@ -81,6 +81,8 @@ function modeLines(session: PtySession): string[] {
   // DRY-126: of the hands-off modes only `dontAsk` never asks.
   const often = (mode: string): string => {
     if (mode === "dontAsk") return "never asks";
+    // DRY-141: the CLI asks about an edit outside the working directory.
+    if (mode === "acceptEdits") return "asks before commands and edits outside its directory";
     return isHandsOff(mode) ? "asks only when the CLI or your `ask` rules say so" : "asks before commands";
   };
   const say = (mode: string): string => `${modeName(mode)} (${often(mode)})`;

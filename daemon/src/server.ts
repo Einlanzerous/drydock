@@ -250,14 +250,15 @@ const health = new Health({
 const RUN_STOPPING = "Drydock is stopping this run, which failed to start";
 
 /**
- * Tools `acceptEdits` waves through (DRY-49).
+ * Tools `acceptEdits` doesn't gate up front (DRY-49).
  *
- * Without this, offering acceptEdits would be a lie: the mode's whole meaning
- * is "don't ask me about file edits", but PreToolUse fires in every mode, so
- * Drydock would have raised its own gate for exactly the edits the user just
- * said to stop asking about — moving the interruption rather than removing it.
- * Bash and WebFetch still gate, which is the point of picking this over `auto`:
- * the tools that reach OUT of the worktree still stop.
+ * PreToolUse fires in every mode, so gating these would ask about exactly the
+ * edits the user said to stop asking about. Drydock doesn't answer for them
+ * either (DRY-141): the CLI accepts an edit by itself only inside the working
+ * directory, and an `allow` from a hook skipped its question about the rest. So
+ * the CLI decides, and if it asks, PermissionRequest raises the gate. Bash and
+ * WebFetch still gate on every call, which is the point of picking this over
+ * `auto`.
  */
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 
@@ -1803,8 +1804,9 @@ const server = http.createServer(async (req, res) => {
       }
       // PreToolUse fires in *every* permission mode. In a hands-off one there is
       // no gate to raise, but the answer is NOT moot: an `allow` from a settings
-      // file hook skips `auto`'s classifier, and runs what `dontAsk` would have
-      // refused (DRY-129). So there the CLI decides.
+      // file hook skips `auto`'s classifier, runs what `dontAsk` would have
+      // refused (DRY-129), and under `acceptEdits` writes outside the working
+      // directory (DRY-141). So there the CLI decides.
       const mode = typeof body.permission_mode === "string" ? body.permission_mode : "default";
       const tool = body.tool_name ?? "unknown";
       // Recorded BEFORE any early return. The rail's action line is fed from
@@ -1816,10 +1818,11 @@ const server = http.createServer(async (req, res) => {
       // A new call: whatever was answered for an identical one is spent (DRY-123).
       const call = { tool, input: body.tool_input ?? {}, agent: body.agent_id };
       session.preAnswers.forget(call);
-      if (isHandsOff(mode)) {
+      if (isHandsOff(mode) || (mode === "acceptEdits" && EDIT_TOOLS.has(tool))) {
         const bypass = mode === "bypassPermissions";
-        // `ungated` under `auto` and `dontAsk`: the CLI has yet to decide, so
-        // the row may not say approved. A block arrives on PermissionDenied.
+        // `ungated` for the rest: the CLI has yet to decide, so the row may not
+        // say approved. Its question arrives on PermissionRequest, and `auto`'s
+        // block on PermissionDenied.
         const row = bypass
           ? session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode")
           : session.noteToolCall(tool, body.tool_input, body.tool_use_id, "ungated");
@@ -1830,17 +1833,6 @@ const server = http.createServer(async (req, res) => {
             hookEventName: "PreToolUse",
             permissionDecision: "allow",
             permissionDecisionReason: `Auto-approved (agent in ${mode} mode)`,
-          },
-        });
-      }
-      if (mode === "acceptEdits" && EDIT_TOOLS.has(tool)) {
-        const row = session.noteToolCall(tool, body.tool_input, body.tool_use_id, "approved", "mode");
-        session.preAnswers.set(call, "mode", row);
-        return send(res, 200, {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse",
-            permissionDecision: "allow",
-            permissionDecisionReason: "Auto-approved (acceptEdits)",
           },
         });
       }

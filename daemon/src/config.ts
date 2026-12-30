@@ -679,10 +679,11 @@ export const CONFIG = {
      *   manual      every gated tool raises a Drydock gate. Safest, and the
      *               most interruptive: a run touching twelve files asks twelve
      *               times unless you use "Always allow <Tool>".
-     *   acceptEdits file edits pass silently; Bash and WebFetch still gate.
-     *               The middle: an isolated worktree makes edits cheap to
-     *               review after the fact, while the tools that reach OUT of it
-     *               still stop and ask.
+     *   acceptEdits edits inside the working directory pass silently; the CLI
+     *               asks about the rest (DRY-141), and Bash and WebFetch still
+     *               gate. The middle: an isolated worktree makes edits cheap to
+     *               review after the fact, while what reaches OUT of it still
+     *               stops and asks.
      *   bypassPermissions  runs everything. Apart from `ask` rules and the few
      *               calls the CLI always prompts for, the rail never asks.
      *   auto        the CLI's classifier judges each call. It can now and then
