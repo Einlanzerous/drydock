@@ -3212,7 +3212,7 @@ docker stop dry106-pg
 ```
 
 Without the database the three `-pg` runs SKIP, `multi` among them. The full run is
-**14 + 99 + 98 + 99 + 98 + 102 = 510 passed**.
+**14 + 102 + 101 + 102 + 101 + 105 = 525 passed**.
 
 `read-token-note.mts` checks the ticket panel's line in a browser. It uses the
 single and multi halves of the DRY-27 rig above, each daemon also started with a
@@ -3232,6 +3232,7 @@ Break a COPY of `daemon/` (with `node_modules` linked, as for DRY-110) and point
 | the auth-off check comes before the token check | 1 | 7* | 0 | 7* | 0 | 0 |
 | `watchable` is always true | 0 | 12 | 12 | 12 | 12 | 12 |
 | the replay counts toward the backlog | 0 | 1 | 1 | 1 | 1 | 1 |
+| connected readers are kept while the token file is unreadable | 0 | 2 | 2 | 2 | 2 | 2 |
 
 `*` stopped early: the reader got in and killed the session the rest is about. The
 zeros are why every mode is run: `ownedBy` really is false for a stranger in
