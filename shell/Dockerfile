@@ -2,6 +2,9 @@
 # Build context is the REPO ROOT (bun workspace), not shell/:
 #   docker build -f shell/Dockerfile -t ghcr.io/einlanzerous/drydock/shell .
 FROM oven/bun:1.3-alpine@sha256:5acc90a93e91ff07bf72aa90a7c9f0fa189765aec90b47bdbf2152d2196383c0 AS build
+# Have the SBOM scan read this stage too (SERV-554). The final image holds only
+# the built bundle, so scanning it alone would miss every package compiled in.
+ARG BUILDKIT_SBOM_SCAN_STAGE=true
 # vue-tsc must run under real Node — under bun's node-shebang shim it fails to
 # resolve .vue modules. Matches the host setup (bun manages, node executes).
 RUN apk add --no-cache nodejs

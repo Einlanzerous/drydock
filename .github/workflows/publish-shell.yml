@@ -58,6 +58,12 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # For the attest step at the end (SERV-554): `id-token` gets the signing
+      # certificate, `attestations` stores the result with GitHub.
+      # release-please.yml calls this workflow and has to grant both as well, or
+      # GitHub rejects the release run.
+      id-token: write
+      attestations: write
     env:
       IMAGE: ghcr.io/einlanzerous/drydock/shell
     steps:
@@ -226,6 +232,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        id: build
         with:
           context: .
           file: shell/Dockerfile
@@ -234,3 +241,18 @@ jobs:
           labels: ${{ env.LABELS }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # An SBOM beside the image (SERV-554), from a scanner pinned by digest
+          # like every other build input. The Dockerfile's build stage opts into
+          # the scan too; without that only nginx's packages would be listed.
+          sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+
+      # Signed provenance for the digest just pushed (SERV-554). The attestation
+      # is stored with GitHub, not pushed to the registry. Keep this step last,
+      # and without continue-on-error: it runs whenever the push happened, and a
+      # signing fault turns the run red without holding the image back.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
