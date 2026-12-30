@@ -344,23 +344,32 @@ async function run(mode: Mode, port: number): Promise<void> {
   const good = fs.readFileSync(tokenFile(port), "utf8");
   fs.writeFileSync(tokenFile(port), good.slice(0, -20));
   check("a file it can't read refuses every token", (await c.call("GET", "/api/sessions", B)).status === 401);
+  // Held until the daemon's own recheck has met it. Put back sooner, whether that
+  // recheck landed in between was luck, and part 10 found its reader gone (DRY-160).
+  await until(() => theirs.closed() !== undefined && readerEvents.ended(), REVOKED_WITHIN_MS + 3_000);
+  check("and closes a connected reader with 4401", theirs.closed() === 4401, theirs.closed() ?? "still open");
+  check("and ends its event stream", readerEvents.ended());
+  check("but leaves the owner connected", mine.open() && !ownerEvents.ended());
   fs.writeFileSync(tokenFile(port), good.replace('"audience": "read"', '"audience": "wider"'));
   check("a kind it doesn't know is refused", (await c.call("GET", "/api/sessions", A)).status === 401);
   fs.writeFileSync(tokenFile(port), good);
   check("and all is well once it is put back", (await c.call("GET", "/api/sessions", A)).status === 200);
 
   // 10. taking a token back while it is connected
+  const firstEvents = await c.events(A);
+  const firstTerminal = await c.attach(watched, A);
   const secondEvents = await c.events(B);
   const secondTerminal = await c.attach(watched, B);
-  check("(all of them are connected)", theirs.open() && !readerEvents.ended() && secondTerminal.open());
+  const connected = [firstTerminal, secondTerminal].every((t) => t.open()) && ![firstEvents, secondEvents].some((e) => e.ended());
+  check("(all of them are connected)", connected);
   await script(port, ["revoke", "switchyard", "--audience", "read"]);
   const revokedAt = Date.now();
   const nextRequest = await c.call("GET", "/api/sessions", A);
   check("its next request is a 401", nextRequest.status === 401, nextRequest.status);
-  await until(() => theirs.closed() !== undefined && readerEvents.ended(), REVOKED_WITHIN_MS + 3_000);
+  await until(() => firstTerminal.closed() !== undefined && firstEvents.ended(), REVOKED_WITHIN_MS + 3_000);
   const took = Date.now() - revokedAt;
-  check("its terminal closes with 4401", theirs.closed() === 4401, theirs.closed() ?? "still open");
-  check("its event stream ends", readerEvents.ended());
+  check("its terminal closes with 4401", firstTerminal.closed() === 4401, firstTerminal.closed() ?? "still open");
+  check("its event stream ends", firstEvents.ended());
   check(`both within ${REVOKED_WITHIN_MS / 1000} seconds`, took <= REVOKED_WITHIN_MS, `${took}ms`);
   check(
     "the other reader and the owner stay connected",
