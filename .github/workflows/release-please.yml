@@ -54,3 +54,6 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # publish-shell.yml's attest step needs these (SERV-554).
+      id-token: write
+      attestations: write
