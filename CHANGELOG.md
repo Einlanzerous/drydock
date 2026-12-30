@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.0.0](https://github.com/Einlanzerous/drydock/compare/v2.1.0...v3.0.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **daemon:** refuse unknown browser origins and hosts when sign-in is off (DRY-145) ([#138](https://github.com/Einlanzerous/drydock/issues/138))
+
+### Features
+
+* **daemon:** add the image and command for contained ticket runs (DRY-154) ([#137](https://github.com/Einlanzerous/drydock/issues/137)) ([dc54f51](https://github.com/Einlanzerous/drydock/commit/dc54f51349ca8b00372a08fe514807a9e250b87a))
+* **daemon:** refuse unknown browser origins and hosts when sign-in is off (DRY-145) ([#138](https://github.com/Einlanzerous/drydock/issues/138)) ([4bb3eb0](https://github.com/Einlanzerous/drydock/commit/4bb3eb0b1e7e14c7bae873f04cd2b9d9f391c152))
+* **shell:** sign provenance and publish an SBOM for the shell image (SERV-554) ([#135](https://github.com/Einlanzerous/drydock/issues/135)) ([9c2d545](https://github.com/Einlanzerous/drydock/commit/9c2d5451d4922871657228cb8ef18e30b4259585))
+
 ## [2.1.0](https://github.com/Einlanzerous/drydock/compare/v2.0.0...v2.1.0) (2026-12-30)
 
 
