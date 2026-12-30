@@ -26,9 +26,11 @@ fs.cpSync(seed, process.env.CLAUDE_CONFIG_DIR!, { recursive: true });
 // Every port listens before the agent starts, or its first hook would be lost.
 await Promise.all(
   argv.slice(0, split).map((spec) => {
-    const [port, socket] = spec.split("=");
+    // The first "=" only: a path may hold more.
+    const at = spec.indexOf("=");
+    const [port, socket] = [spec.slice(0, at), spec.slice(at + 1)];
     const server = net.createServer({ allowHalfOpen: true }, (inside) => {
-      const outside = net.connect({ path: socket!, allowHalfOpen: true });
+      const outside = net.connect({ path: socket, allowHalfOpen: true });
       inside.pipe(outside);
       outside.pipe(inside);
       inside.on("error", () => outside.destroy());

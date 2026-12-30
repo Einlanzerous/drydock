@@ -47,7 +47,7 @@ export function writeClaudeSeed(dir: string, seed: ClaudeSeed): void {
   for (const [name, content] of Object.entries(files)) {
     if (content === undefined) continue;
     const file = path.join(dir, name);
-    fs.writeFileSync(file, content);
+    fs.writeFileSync(file, content, { mode: 0o644 });
     fs.chmodSync(file, 0o644);
   }
 }
