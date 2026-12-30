@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.1.0](https://github.com/Einlanzerous/drydock/compare/v2.0.0...v2.1.0) (2026-12-30)
+
+
+### Features
+
+* **daemon:** start a ticket's run with a start-only token (DRY-139) ([#125](https://github.com/Einlanzerous/drydock/issues/125)) ([c1d872f](https://github.com/Einlanzerous/drydock/commit/c1d872f2cdaa9f3a4cd466171e10fc6f3501b628))
+* **daemon:** tell Switchyard how a ticket run ended (DRY-140) ([#130](https://github.com/Einlanzerous/drydock/issues/130)) ([5a1ea54](https://github.com/Einlanzerous/drydock/commit/5a1ea542e0fe6ed1137edcfa6be8f1eb12c574c7))
+
+
+### Bug Fixes
+
+* **daemon:** let the CLI decide on edits under acceptEdits (DRY-141) ([#132](https://github.com/Einlanzerous/drydock/issues/132)) ([6e2d489](https://github.com/Einlanzerous/drydock/commit/6e2d48925970c171386db84e24950a0ce0b18ac8))
+* **daemon:** slow down password guesses sent side by side (DRY-130) ([#133](https://github.com/Einlanzerous/drydock/issues/133)) ([fa17127](https://github.com/Einlanzerous/drydock/commit/fa1712762f42eab32b41d1063cfa74b63346a7be))
+
 ## [2.0.0](https://github.com/Einlanzerous/drydock/compare/v1.14.0...v2.0.0) (2026-12-27)
 
 
