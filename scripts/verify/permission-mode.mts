@@ -218,7 +218,7 @@ try {
   const edit = await run({ permissionMode: "acceptEdits", autonomous: true, acceptGates: true, args: ["--stub-tool=Write"] });
   quiet.push(bash, edit);
   check("acceptEdits: Bash raises a gate", gated(bash), seen(bash));
-  check("acceptEdits: Write is allowed", waved(edit), seen(edit));
+  check("acceptEdits: Write is left to the CLI without a gate", left(edit), seen(edit));
   check("acceptEdits: flag sent as is", flags(edit.argv) === "acceptEdits", flags(edit.argv));
 
   console.log("3. a reported mode that is not the one started with");

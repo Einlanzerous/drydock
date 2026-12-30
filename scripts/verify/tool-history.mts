@@ -455,8 +455,8 @@ async function main(): Promise<void> {
     await gate(id, { tool: "Edit", input: { file_path: "/w/session.ts" }, mode: "acceptEdits", id: "toolu_edit" });
     row = (await tools(id)).calls[0];
     check(
-      "acceptEdits edit -> approved by the mode",
-      row?.id === "toolu_edit" && row.state === "approved" && row.decidedBy === "mode" && row.target === "session.ts",
+      "acceptEdits edit -> ungated, the CLI's to decide (DRY-141)",
+      row?.id === "toolu_edit" && row.state === "ungated" && !row.decidedBy && row.target === "session.ts",
       JSON.stringify(row),
     );
     for (const mode of ["bypassPermissions", "auto", "dontAsk"]) {
