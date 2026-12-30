@@ -123,6 +123,13 @@ restart it to test things.
 - Tickets live in the DRY project (Switchyard at home; fixture data otherwise).
   When the tracker is reachable, attach the PR URL to its DRY ticket on open; the
   poller auto-closes the ticket on merge, so don't close it by hand.
+- **Actions are pinned to commit SHAs and base images to digests** (SERV-540); a tag can be
+  moved under us. To refresh one by hand, until Renovate does it (SERV-180): take the SHA
+  beside the new release tag from `git ls-remote --tags https://github.com/<owner>/<action>`
+  (the `^{}` line if there is one) and update the version comment; for an image, take the
+  digest from `docker buildx imagetools inspect <image>:<tag>` (nginx and `oven/bun` here) and keep the
+  tag, which the base-image check reads. A pinned base gets no security fixes until someone refreshes it.
+  The shared reviewer stays on construct-server's `@main` on purpose.
 - CI (`pr-checks.yml`) is a compile gate only: typechecks, the shell build, and
   the two-copy `protocol.ts` drift check. There are no automated tests, so green
   means it compiles; everything else is verified by hand. The `pr-review.yml`

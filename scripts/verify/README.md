@@ -2938,6 +2938,24 @@ Only the interactive CLI shows the prompt after repeated blocks and the
 two-minute countdown, so those were checked by hand (2.1.345 and 2.1.358); see
 `docs/decisions/dry-129-hands-off-modes.md`.
 
+## Under `acceptEdits` the CLI decides an edit (DRY-141)
+
+`accept-edits.mts`: an edit gets no decision from the hook and its row does not
+read `approved`; the CLI's question about one raises one gate. It starts its own
+daemon on :4450. Run it when touching `/hook/pretooluse`, `EDIT_TOOLS` or the
+hook lists in `daemon/src/hooks.ts`.
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/accept-edits.mts)              # 135 passed, 0 failed
+(cd daemon && STUB_ONLY=1 node --import tsx ../scripts/verify/accept-edits.mts)  # 87, no real CLI
+```
+
+The second tier drives `claude -p` (short haiku calls) over edits inside the
+working directory, outside it and to `.git` and `.claude/settings.local.json`,
+with the hooks and without, all in a scratch repo. 135 on 2.1.345 and 2.1.358.
+Against 5a1ea54 (`DAEMON_ROOT`): **93 passed, 42 failed**, or 63 and 24 with
+`STUB_ONLY=1`. An interactive session's dialog is not covered.
+
 ## A session's tool calls and model (DRY-110)
 
 `GET /api/sessions/:id/tools`, the `tool-call` event and `SessionInfo.model`.

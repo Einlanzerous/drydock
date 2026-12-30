@@ -291,7 +291,8 @@ async function hookTier(): Promise<void> {
   {
     const id = await spawn({ permissionMode: "acceptEdits" });
     const out = await fire(id, "PreToolUse", "acceptEdits", "Write", { file_path: "a.txt" }, "toolu_e");
-    check("acceptEdits: an edit is allowed", decided(out) === "allow", out);
+    // The CLI's to decide since DRY-141 (accept-edits.mts).
+    check("acceptEdits: an edit gets no decision", decided(out) === "none", out);
     const gate = fire(id, "PreToolUse", "acceptEdits", "Bash", cmd, "toolu_c");
     check("acceptEdits: a command still gates", !!(await opens(id)));
     await answer(id, "allow");

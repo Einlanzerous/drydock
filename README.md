@@ -381,8 +381,10 @@ no per-repo setup.
   submits the prompt itself, and it always works in a worktree. It is
   **How much it may do without asking is host policy**
   (`DRYDOCK_AUTONOMOUS_PERMISSION_MODE`), overridable per run from the launch
-  panel: `manual` gates every tool through the rail, `acceptEdits` lets file
-  edits pass but still stops for Bash and WebFetch, `bypassPermissions` runs
+  panel: `manual` gates every tool through the rail, `acceptEdits` leaves file
+  edits to Claude Code, which accepts those inside the working directory and asks
+  about the rest and about protected paths (a gate, DRY-141), and still stops for
+  Bash and WebFetch, `bypassPermissions` runs
   everything, `auto` leaves each call to Claude Code's classifier and can now and
   then ask, and `dontAsk` never asks but refuses whatever no allow rule covers
   (the built-in PR-watching prompts need allow rules for `git` and `gh` there).
