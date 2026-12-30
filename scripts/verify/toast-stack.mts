@@ -49,7 +49,7 @@
 //   (cd daemon && STUB_PORT=4367 node --import tsx ../scripts/verify/stub-tracker.mts)
 //
 //   cd daemon
-//   DRYDOCK_PORT=4365 DRYDOCK_HOST=127.0.0.1 \
+//   DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5365 DRYDOCK_PORT=4365 DRYDOCK_HOST=127.0.0.1 \
 //     DRYDOCK_SESSIONS_DIR=/tmp/dry100-sessions/sessions-4365 \
 //     DRYDOCK_STATE_FILE=/tmp/dry100-state.json \
 //     DRYDOCK_WORKTREES_ROOT=/tmp/dry100/wt \

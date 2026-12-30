@@ -96,6 +96,22 @@ the daemon's whole job — `POST /api/sessions` with a `command` — is remote c
 execution by design. So out of the box, keep it on `127.0.0.1` or a trusted
 LAN/Tailscale.
 
+With no password the daemon still refuses **browser pages it doesn't know**
+(DRY-145), so that some other site open in your browser can't call it, by its
+address or by pointing its own name at it. A page is refused unless the name it
+called the daemon by is an IP, `localhost` or a name of this machine, and the
+page itself is the daemon's own address, the shell on port 5321 or 5320, or one
+you listed. The shell shows the refusal and the setting that would allow it:
+
+- `DRYDOCK_ALLOWED_ORIGINS=http://box.lan:8080`: a shell on another machine or
+  port.
+- `DRYDOCK_ALLOWED_HOSTS=box.lan`: a DNS name for the daemon that isn't this
+  machine's own. A daemon bound to loopback trusts none of the machine's names,
+  so there it is needed for any name but `localhost`.
+
+Only add one you recognise. curl and other programs are not affected: a password
+is what keeps those out, and it turns this check off.
+
 A spawn may carry per-run environment variables (`env`, DRY-66) — for values
 two concurrent agents need to differ on, which is exactly what the daemon's own
 environment cannot express. Keys are `[A-Z][A-Z0-9_]*` and refused with the key

@@ -9,6 +9,7 @@ import {
 // of. The alternative is a second copy of the derivation here, which is how a
 // boot check and the behaviour it checks drift apart (DRY-84).
 import { deriveStaleAfterMs, deriveWatchGapMs } from "./tracker/cache.js";
+import { parseAllowedHosts, parseAllowedOrigins } from "./browser-check.js";
 
 /**
  * Parse DRYDOCK_REPO_PATHS ("name=path,other=~/other") into a name→path map.
@@ -324,6 +325,13 @@ if (AUTH_PASSWORD_HASH && !AUTH_PASSWORD_HASH.startsWith("scrypt$")) {
       `Generate one with: node --import tsx scripts/hash-password.mts`,
   );
 }
+/**
+ * What browsers are let in beyond the built-in list while sign-in is off
+ * (DRY-145, browser-check.ts). A value that doesn't parse stops the boot.
+ */
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.DRYDOCK_ALLOWED_ORIGINS, CONFIG_ERRORS);
+const ALLOWED_HOSTS = parseAllowedHosts(process.env.DRYDOCK_ALLOWED_HOSTS, CONFIG_ERRORS);
+
 const AUTH_MODE: AuthMode = MULTI_USER
   ? "multi"
   : AUTH_PASSWORD || AUTH_PASSWORD_HASH
@@ -337,13 +345,20 @@ export const CONFIG = {
    *
    * Whether that is safe is now a question with an answer rather than a warning:
    * with `auth.mode: "off"` this port is UNAUTHENTICATED and anyone who can
-   * reach it can spawn and attach to shells, so it wants a trusted LAN, a
+   * reach it can spawn and attach to shells (browser pages from elsewhere
+   * aside, DRY-145), so it wants a trusted LAN, a
    * Tailscale interface, or DRYDOCK_HOST=127.0.0.1. Set a credential (see
    * `auth` below) and it stops being a question — which is what DRY-70 needs
    * before this can sit on a public hostname.
    */
   host: process.env.DRYDOCK_HOST ?? "0.0.0.0",
   port: PORT,
+
+  /** See ALLOWED_ORIGINS above. Both add to the built-in list; neither is read with sign-in on. */
+  browser: {
+    allowedOrigins: ALLOWED_ORIGINS,
+    allowedHosts: ALLOWED_HOSTS,
+  },
 
   /**
    * How often each terminal WebSocket is pinged, so that an idle one is not

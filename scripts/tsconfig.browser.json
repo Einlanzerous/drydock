@@ -24,6 +24,7 @@
   "include": [
     "verify/a11y-firefox.mts",
     "verify/auth.mts",
+    "verify/browser-origin-ui.mts",
     "verify/backlog-toggle.mts",
     "verify/clipboard.mts",
     "verify/desk-chrome.mts",

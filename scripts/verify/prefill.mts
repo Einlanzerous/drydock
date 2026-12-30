@@ -396,6 +396,8 @@ console.log("\n6. …and with none set, the built-in default arrives");
     DRYDOCK_AGENT_PROMPT: "",
     DRYDOCK_PORT: String(port),
     DRYDOCK_HOST: "127.0.0.1",
+    // The shell this drives is on a port the daemon would refuse (DRY-145).
+    DRYDOCK_ALLOWED_ORIGINS: new URL(SHELL).origin,
     DRYDOCK_TRACKER: "fixture",
     DRYDOCK_SESSIONS_DIR: `/tmp/dry94-sessions-${port}`,
     DRYDOCK_STATE_FILE: `/tmp/dry94-state-${port}.json`,

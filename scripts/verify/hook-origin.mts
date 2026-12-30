@@ -143,6 +143,9 @@ async function start(host: string, auth: boolean, dial = "127.0.0.1", extra: Rec
       DRYDOCK_AUTH_PASSWORD: auth ? PASSWORD : "",
       DRYDOCK_PORT: String(port),
       DRYDOCK_HOST: host,
+      // The probes call it `drydock`, which a daemon with no password would
+      // refuse for that alone, before the caller is looked at (DRY-145).
+      DRYDOCK_ALLOWED_HOSTS: "drydock",
       DRYDOCK_TRACKER: "fixture",
       DRYDOCK_SESSIONS_DIR: `${VERIFY}/s${n}/`,
       DRYDOCK_STATE_FILE: `${VERIFY}/state-${n}.json`,

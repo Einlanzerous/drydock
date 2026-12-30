@@ -20,7 +20,7 @@
 //     "$PWD" "$PWD" > /tmp/dry102-bin/claude && chmod +x /tmp/dry102-bin/claude
 //
 //   (cd daemon && PATH="/tmp/dry102-bin:$PATH" \
-//      DRYDOCK_PORT=4402 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d102 \
+//      DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5402 DRYDOCK_PORT=4402 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d102 \
 //      DRYDOCK_TRACKER=fixture DRYDOCK_CLEAR_FINISHED_AFTER_MS=0 \
 //      DRYDOCK_STATE_FILE=/tmp/dry102-state.json \
 //      node --import tsx src/index.ts &)

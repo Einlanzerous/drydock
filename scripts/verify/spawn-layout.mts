@@ -37,7 +37,7 @@
 //   mkdir -p /tmp/dry93-repos/switchyard    # NOT a git dir, so no worktree is offered
 //
 //   (cd daemon && PATH="/tmp/dry93-bin:$PATH" \
-//      DRYDOCK_PORT=4393 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d93 \
+//      DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5393 DRYDOCK_PORT=4393 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d93 \
 //      DRYDOCK_STATE_FILE=/tmp/dry93-state.json DRYDOCK_TRACKER=fixture \
 //      DRYDOCK_REPO_PATHS=switchyard=/tmp/dry93-repos/switchyard \
 //      DRYDOCK_CLEAR_FINISHED_AFTER_MS=0 \

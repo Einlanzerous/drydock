@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import * as os from "node:os";
 import * as path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -37,6 +38,8 @@ import { Auth, BadRequest, NotSupported, type Identity } from "./auth/index.js";
 import { Readers } from "./reader.js";
 import { TicketRuns } from "./ticket-runs.js";
 import { thisMachine } from "./local-peer.js";
+import { BrowserCheck, isLoopbackOnly } from "./browser-check.js";
+import { mentionsAccessToken } from "./auth/access-token-file.js";
 import { keepAlive } from "./ws-ping.js";
 import { createTracker, trackerInfo } from "./tracker/index.js";
 import { ticketContext } from "./tracker/context.js";
@@ -422,6 +425,20 @@ function sessionFor(
   return session;
 }
 
+/**
+ * What `Access-Control-Allow-Origin` this response carries, where it isn't `*`
+ * (DRY-145): the trusted origin echoed, or null for no header. Unset for every
+ * reply made with sign-in on, and for every reply to an access token.
+ */
+const allowOrigin = new WeakMap<http.ServerResponse, string | null>();
+
+function corsOrigin(res: http.ServerResponse): Record<string, string> {
+  const origin = allowOrigin.get(res);
+  if (origin === undefined) return { "Access-Control-Allow-Origin": "*" };
+  if (origin === null) return {};
+  return { "Access-Control-Allow-Origin": origin, Vary: "Origin" };
+}
+
 function send(res: http.ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
@@ -432,7 +449,9 @@ function send(res: http.ServerResponse, status: number, body: unknown): void {
     // token rather than a cookie: `*` forbids credentialed requests, so a
     // hostile page can send this daemon a request and cannot attach the
     // token — where a cookie would have ridden along on its own.
-    "Access-Control-Allow-Origin": "*",
+    // With no sign-in there is no token to withhold, so the origin is checked
+    // before anything runs instead, and only a trusted one is named (DRY-145).
+    ...corsOrigin(res),
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Drydock-Session, X-Drydock-Key",
     // PUT/DELETE are here for /api/workspace (DRY-28). Without them the
     // browser's preflight rejects the save and the shell silently degrades to
@@ -538,9 +557,37 @@ async function readJsonCapped(
 // Settled before the first request, so that no hook waits on it (DRY-131).
 const isThisMachine = await thisMachine(CONFIG.host);
 
+// Only with sign-in off: a password is the check otherwise (DRY-145).
+const browsers = CONFIG.auth.enabled
+  ? null
+  : new BrowserCheck({
+      loopbackOnly: await isLoopbackOnly(CONFIG.host),
+      hostname: os.hostname(),
+      bindHost: CONFIG.host,
+      shellUrl: CONFIG.autonomous.shellUrl,
+      allowedOrigins: CONFIG.browser.allowedOrigins,
+      allowedHosts: CONFIG.browser.allowedHosts,
+      secret: mentionsAccessToken,
+      warn: (message, fields) => log.warn(message, fields),
+    });
+
+/** Throttles the line about a hook route called by a browser. */
+let browserHookLoggedAt = -Infinity;
+
+function requestUrl(req: http.IncomingMessage): URL {
+  try {
+    return new URL(req.url ?? "/", `http://${req.headers.host}`);
+  } catch (err) {
+    // A `Host` that isn't one. With the check on it still has to reach it, to be
+    // refused in words (and to get /healthz's short answer).
+    if (!browsers) throw err;
+    return new URL(req.url ?? "/", "http://malformed.invalid");
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+    const url = requestUrl(req);
     const { pathname } = url;
 
     // FIRST, before any route and before asking whether auth is on (DRY-106). A
@@ -549,6 +596,44 @@ const server = http.createServer(async (req, res) => {
     // exist.
     if (readers.handle(req, res, url)) return;
 
+    // Where a browser's request comes from (DRY-145), before anything it could
+    // reach, preflight included. A request still holding a live access token is
+    // on a route that needs none, and is answered as it always was.
+    let refused = null;
+    if (browsers && !readers.holdsToken(req, url)) {
+      refused = browsers.check(req.headers);
+      allowOrigin.set(res, refused ? null : (req.headers.origin ?? null));
+      // /readyz shows nothing and is what a supervisor polls; /healthz has a
+      // short answer of its own below.
+      const isProbe = pathname === "/readyz" || pathname === "/healthz";
+      if (refused && !isProbe) {
+        browsers.note(refused, req.headers, url);
+        // Named back even so, or the shell couldn't read why. The preflight
+        // passes for the same reason; nothing is read and no route runs.
+        allowOrigin.set(res, req.headers.origin ?? null);
+        if (req.method === "OPTIONS") return send(res, 204, {});
+        return send(res, 403, { error: refused.message, code: refused.code });
+      }
+    }
+
+    // Hooks are apart from here on: the agents' door, not a person's.
+    const forAPerson = !pathname.startsWith("/hook/");
+
+    // No hook is sent by a browser, and none sends either header (DRY-145). In
+    // every sign-in mode, preflight included.
+    if (
+      !forAPerson &&
+      (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined)
+    ) {
+      if (Date.now() - browserHookLoggedAt >= 60 * 1000) {
+        log.warn("hook rejected — sent by a browser", {
+          path: url.pathname,
+        });
+        browserHookLoggedAt = Date.now();
+      }
+      return send(res, 403, { error: "hooks are not taken from a browser" });
+    }
+
     /** The authenticated caller. Filled in by the gate below; see `me()`. */
     let who: Identity | undefined;
 
@@ -556,7 +641,6 @@ const server = http.createServer(async (req, res) => {
 
     // Hooks come from agents this daemon started, so from this machine (DRY-131).
     // Refused here, before the body is read and whatever key it carries.
-    const forAPerson = !pathname.startsWith("/hook/");
     const from = req.socket.remoteAddress;
     if (!forAPerson && !(await isThisMachine(from))) {
       log.warn("hook rejected — not from this machine", {
@@ -612,8 +696,11 @@ const server = http.createServer(async (req, res) => {
     // written to prevent — and even `down` is more likely to want a human than a
     // bounce (a vanished sessions dir is not fixed by starting again, it is made
     // permanent). See health.ts.
+    // With sign-in off, a caller under a name or page we don't know gets the
+    // verdict alone, without the paths and the rest (DRY-145).
     if (pathname === "/healthz") {
-      return send(res, 200, await health.report());
+      const report = await health.report();
+      return send(res, 200, refused ? { ok: report.ok, status: report.status } : report);
     }
 
     if (pathname === "/readyz") {
@@ -831,7 +918,7 @@ const server = http.createServer(async (req, res) => {
         // the current deployment — don't go hunting a proxy on the strength of
         // this header.
         "X-Accel-Buffering": "no",
-        "Access-Control-Allow-Origin": "*",
+        ...corsOrigin(res),
       });
 
       const write = (event: EventMessage): void => {
@@ -2172,9 +2259,16 @@ async function upgrade(
   socket: import("node:stream").Duplex,
   head: Buffer,
 ): Promise<void> {
-  const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+  const url = requestUrl(req);
   // Before the path is even looked at, as in the request handler (DRY-106).
   if (readers.handleUpgrade(req, socket, head, url)) return;
+  // A WebSocket has no preflight and no CORS: this is what keeps another page
+  // out of a terminal (DRY-145).
+  const refused = browsers?.check(req.headers);
+  if (refused) {
+    browsers!.note(refused, req.headers, url);
+    return answerUpgrade(socket, 403, refused.message);
+  }
   const match = url.pathname.match(/^\/api\/sessions\/([^/]+)\/attach$/);
   if (!match) {
     return rejectUpgrade(socket, 404, "not a session attach endpoint", {
@@ -2406,6 +2500,17 @@ server.listen(CONFIG.port, CONFIG.host, () => {
       fix: "set DRYDOCK_AUTH_PASSWORD, or bind DRYDOCK_HOST=127.0.0.1",
     });
   }
+  // One line either way, so a log answers "would it have been refused?" (DRY-145).
+  log.info(
+    "browser check (DRY-145)",
+    browsers
+      ? {
+          state: "on — sign-in is off",
+          extraOrigins: CONFIG.browser.allowedOrigins.join(",") || "(none)",
+          extraHosts: CONFIG.browser.allowedHosts.join(",") || "(none)",
+        }
+      : { state: "off — sign-in is on" },
+  );
   // Says which access tokens are live, and warns when auth is off (DRY-106).
   accessTokens.refresh();
   // Said whether or not there is one, so a log answers "could anything have?".

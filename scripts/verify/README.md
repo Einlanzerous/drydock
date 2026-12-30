@@ -15,7 +15,7 @@ The list is `ci.mts`, one line per harness, in four groups that run side by side
 
 | group | harnesses |
 |---|---|
-| `access` | `read-token`, `answer-token`, `start-prefix`, `login-rate`, `tool-history`, `tracker-cache-unit`, `ticket-brief`, `tracker-getticket`, `ticket-thread` |
+| `access` | `read-token`, `answer-token`, `start-prefix`, `login-rate`, `browser-origin`, `tool-history`, `tracker-cache-unit`, `ticket-brief`, `tracker-getticket`, `ticket-thread` |
 | `sessions` | `agent-caption`, `permission-mode`, `hands-off`, `accept-edits`, `unattended-gates`, `mcp-gate`, `gate-lifetime`, `hook-settings`, `early-hooks`, `boot-during-exit`, `confirmed-stop`, `presence`, `health` |
 | `ticket-runs` | `ticket-runs` |
 | `run-endings` | `ticket-run-endings` |
@@ -298,7 +298,7 @@ doesn't mean standing up the workspace-store rig below. From the repo root:
 ```sh
 bunx playwright install chromium             # once per machine; see "Running these"
 
-(cd daemon && DRYDOCK_PORT=4374 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5375 DRYDOCK_PORT=4374 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
    DRYDOCK_STATE_FILE=/tmp/dry55-state.json node --import tsx src/index.ts &)
 (cd daemon && node --import tsx ../scripts/verify/proxy-tracker.mts &)   # :4375 → :4374
 (cd shell && VITE_DAEMON_URL=http://127.0.0.1:4375 bunx vite --port 5375 --strictPort &)
@@ -391,7 +391,7 @@ corporate Jira. Which is the state the bug shipped in.
 bunx playwright install chromium             # once per machine; see "Running these"
 
 (cd daemon && node --import tsx ../scripts/verify/stub-tracker.mts &)    # :4386, counting
-(cd daemon && DRYDOCK_PORT=4385 DRYDOCK_HOST=127.0.0.1 \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5385 DRYDOCK_PORT=4385 DRYDOCK_HOST=127.0.0.1 \
    DRYDOCK_TRACKER=switchyard DRYDOCK_SWITCHYARD_URL=http://127.0.0.1:4386 \
    DRYDOCK_TRACKER_PROJECTS=DRY \
    DRYDOCK_TRACKER_CACHE_MS=4000 DRYDOCK_TRACKER_CHILD_STATS_CACHE_MS=60000 \
@@ -617,7 +617,7 @@ set costs one more child-stats request, and `tracker-cache.mts` asserts
 bunx playwright install chromium             # once per machine; see "Running these"
 
 (cd daemon && STUB_PORT=4396 STUB_DORMANT_EPIC=1 node --import tsx ../scripts/verify/stub-tracker.mts &)
-(cd daemon && DRYDOCK_PORT=4395 DRYDOCK_HOST=127.0.0.1 \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5395 DRYDOCK_PORT=4395 DRYDOCK_HOST=127.0.0.1 \
    DRYDOCK_TRACKER=switchyard DRYDOCK_SWITCHYARD_URL=http://127.0.0.1:4396 \
    DRYDOCK_TRACKER_PROJECTS=DRY \
    DRYDOCK_TRACKER_CACHE_MS=4000 DRYDOCK_TRACKER_CHILD_STATS_CACHE_MS=60000 \
@@ -818,7 +818,7 @@ bunx playwright install chromium             # once per machine; see "Running th
 docker run -d --name dry62-db -e POSTGRES_PASSWORD=dry62pw -e POSTGRES_USER=drydock \
   -e POSTGRES_DB=drydock -p 127.0.0.1:55462:5432 postgres:16-alpine
 
-(cd daemon && CLAUDE_CONFIG_DIR=/tmp/dry62-claude DRYDOCK_PORT=4392 \
+(cd daemon && CLAUDE_CONFIG_DIR=/tmp/dry62-claude DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5392 DRYDOCK_PORT=4392 \
    DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d62 DRYDOCK_TRACKER=fixture \
    DRYDOCK_DATABASE_URL='postgres://drydock:dry62pw@127.0.0.1:55462/drydock' \
    node --import tsx src/index.ts &)
@@ -862,7 +862,7 @@ the tier from `/healthz` and flips the notice assertion accordingly.
 ```sh
 bunx playwright install chromium             # once per machine; see "Running these"
 
-(cd daemon && DRYDOCK_PORT=4360 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d60 \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5360 DRYDOCK_PORT=4360 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d60 \
    DRYDOCK_STATE_FILE=/tmp/dry60-state.json DRYDOCK_RUNS_ROOT=/tmp/dry60-runs \
    DRYDOCK_TRACKER=fixture DRYDOCK_CLEAR_FINISHED_AFTER_MS=8000 \
    node --import tsx src/index.ts &)
@@ -947,7 +947,7 @@ docker run -d --name dry27-db -e POSTGRES_PASSWORD="$PGPASS" -e POSTGRES_USER=dr
   -e POSTGRES_DB=drydock -p 127.0.0.1:55441:5432 postgres:16-alpine
 
 # off — what a fresh clone runs
-(cd daemon && DRYDOCK_PORT=4392 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5392 DRYDOCK_PORT=4392 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
    DRYDOCK_STATE_FILE=/tmp/dry27-off.json DRYDOCK_SESSIONS_DIR=/tmp/dry27s-off \
    node --import tsx src/index.ts &)
 # single — one account, no database
@@ -1045,7 +1045,7 @@ hook payload with whatever `tool_name` you like.
 ```sh
 bunx playwright install chromium             # once per machine; see "Running these"
 
-(cd daemon && DRYDOCK_PORT=4378 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/dry78 \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5378 DRYDOCK_PORT=4378 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/dry78 \
    DRYDOCK_STATE_FILE=/tmp/dry78-state.json DRYDOCK_TRACKER=fixture \
    node --import tsx src/index.ts &)
 (cd shell && VITE_DAEMON_URL=http://127.0.0.1:4378 bunx vite --port 5378 --strictPort &)
@@ -1146,7 +1146,7 @@ database, no `claude` — the panes are `/bin/sh`. About 30 seconds.
 ```sh
 npm i playwright --prefix scripts/verify     # ad-hoc; not a repo dependency
 
-(cd daemon && DRYDOCK_PORT=4379 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/dry71 \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5379 DRYDOCK_PORT=4379 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/dry71 \
    DRYDOCK_STATE_FILE=/tmp/dry71-state.json DRYDOCK_TRACKER=fixture \
    node --import tsx src/index.ts &)
 (cd shell && VITE_DAEMON_URL=http://127.0.0.1:4379 bunx vite --port 5379 --strictPort &)
@@ -1431,7 +1431,7 @@ Fifteen seconds, four of which are waiting out a turned-down sweep interval.
 ```sh
 (cd daemon && STUB_PORT=4396 node --import tsx ../scripts/verify/stub-tracker.mts &)
 
-(cd daemon && DRYDOCK_PORT=4390 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d90 \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5390 DRYDOCK_PORT=4390 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d90 \
    DRYDOCK_STATE_FILE=/tmp/dry90-state.json \
    DRYDOCK_WORKTREES_ROOT=/tmp/dry90/wt DRYDOCK_REPO_PATHS=demo=/tmp/dry90/demo \
    DRYDOCK_WORKTREE_REAP_MS=4000 \
@@ -1882,7 +1882,7 @@ printf '#!/bin/sh\nexec node --import %s/node_modules/tsx/dist/loader.mjs %s/scr
 mkdir -p /tmp/dry88-repos/switchyard        # a NON-git dir, so the panel offers no worktree
 
 (cd daemon && PATH="/tmp/dry88-bin:$PATH" \
-   DRYDOCK_PORT=4388 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d88 \
+   DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5388 DRYDOCK_PORT=4388 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d88 \
    DRYDOCK_STATE_FILE=/tmp/dry88-state.json DRYDOCK_TRACKER=fixture \
    DRYDOCK_REPO_PATHS=switchyard=/tmp/dry88-repos/switchyard \
    DRYDOCK_WORKTREE_REAP_MS=0 \
@@ -2007,7 +2007,7 @@ printf '#!/bin/sh\nexec node --import %s/daemon/node_modules/tsx/dist/loader.mjs
 # DRYDOCK_SESSIONS_DIR must be SHORT — a unix-socket path is capped near 100
 # bytes, and a spawn from a long directory fails with a message that says so.
 (cd daemon && PATH="/tmp/dry99-bin:$PATH" \
-   DRYDOCK_PORT=4389 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d99 \
+   DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5389 DRYDOCK_PORT=4389 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d99 \
    DRYDOCK_STATE_FILE=/tmp/dry99-state.json DRYDOCK_TRACKER=switchyard \
    DRYDOCK_SWITCHYARD_URL=http://127.0.0.1:4381 DRYDOCK_SWITCHYARD_TOKEN=stub \
    DRYDOCK_TRACKER_CACHE_MS=60000 DRYDOCK_REPO_PATHS=dry=/tmp/dry99-repos/dry \
@@ -2224,7 +2224,7 @@ printf '#!/bin/sh\nexec node --import %s/node_modules/tsx/dist/loader.mjs %s/scr
 mkdir -p /tmp/dry93-repos/switchyard        # a NON-git dir, so the panel offers no worktree
 
 (cd daemon && PATH="/tmp/dry93-bin:$PATH" \
-   DRYDOCK_PORT=4393 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d93 \
+   DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5393 DRYDOCK_PORT=4393 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d93 \
    DRYDOCK_STATE_FILE=/tmp/dry93-state.json DRYDOCK_TRACKER=fixture \
    DRYDOCK_REPO_PATHS=switchyard=/tmp/dry93-repos/switchyard \
    DRYDOCK_CLEAR_FINISHED_AFTER_MS=0 \
@@ -2310,7 +2310,7 @@ docker run -d --name dry101-db -e POSTGRES_PASSWORD=dry101pw -e POSTGRES_USER=dr
   -e POSTGRES_DB=drydock -p 127.0.0.1:55101:5432 postgres:16-alpine
 
 (cd daemon && PATH="/tmp/dry101-bin:$PATH" \
-   DRYDOCK_PORT=4401 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d101 \
+   DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5401 DRYDOCK_PORT=4401 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d101 \
    DRYDOCK_TRACKER=fixture DRYDOCK_CLEAR_FINISHED_AFTER_MS=0 \
    DRYDOCK_WORKTREES_ROOT=/tmp/dry101-wt DRYDOCK_WORKTREE_REAP_MS=0 \
    DRYDOCK_STATE_FILE=/tmp/dry101-state.json \
@@ -2396,7 +2396,7 @@ spawned:
 ```sh
 bunx playwright install chromium             # once per machine; see "Running these"
 
-(cd daemon && DRYDOCK_PORT=4384 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5384 DRYDOCK_PORT=4384 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
    DRYDOCK_STATE_FILE=/tmp/dry76-state.json DRYDOCK_SESSIONS_DIR=/tmp/dry76-sessions \
    node --import tsx src/index.ts &)
 (cd shell && VITE_DAEMON_URL=http://127.0.0.1:4384 bunx vite --port 5384 --strictPort &)
@@ -2477,7 +2477,7 @@ ports so the two can run at once. Started from inside a Drydock session, strip
 (cd daemon && STUB_PORT=4367 node --import tsx ../scripts/verify/stub-tracker.mts)
 
 cd daemon
-DRYDOCK_PORT=4365 DRYDOCK_HOST=127.0.0.1 \
+DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5365 DRYDOCK_PORT=4365 DRYDOCK_HOST=127.0.0.1 \
   DRYDOCK_SESSIONS_DIR=/tmp/dry100-sessions/sessions-4365 \
   DRYDOCK_STATE_FILE=/tmp/dry100-state.json \
   DRYDOCK_WORKTREES_ROOT=/tmp/dry100/wt \
@@ -2588,7 +2588,7 @@ docker run -d --name dry108-db -e POSTGRES_PASSWORD="$PGPASS" -e POSTGRES_USER=d
 export VERIFY=$(mktemp -d /tmp/drydock-verify.XXXXXX)
 export OFF_SESSIONS_DIR=$VERIFY/off/ SINGLE_SESSIONS_DIR=$VERIFY/single/ MULTI_SESSIONS_DIR=$VERIFY/multi/
 
-(cd daemon && DRYDOCK_PORT=4410 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=$OFF_SESSIONS_DIR \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5410 DRYDOCK_PORT=4410 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=$OFF_SESSIONS_DIR \
    DRYDOCK_STATE_FILE=$VERIFY/off.json DRYDOCK_RUNS_ROOT=$VERIFY/runs \
    DRYDOCK_TRACKER=switchyard DRYDOCK_SWITCHYARD_URL=http://127.0.0.1:4416 \
    DRYDOCK_SHELL_URL=http://127.0.0.1:5410/ DRYDOCK_CLEAR_FINISHED_AFTER_MS=6000 \
@@ -2643,7 +2643,7 @@ in subshells on purpose, so the whole section copy-pastes in sequence.
 bunx playwright install chromium             # once per machine; see "Running these"
 
 # Throwaway daemon — file store (the default tier, the one that gets forgotten)
-(cd daemon && DRYDOCK_PORT=4370 DRYDOCK_HOST=127.0.0.1 \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5370 DRYDOCK_PORT=4370 DRYDOCK_HOST=127.0.0.1 \
    DRYDOCK_STATE_FILE=/tmp/dry58-state.json DRYDOCK_TRACKER=fixture \
    node --import tsx src/index.ts &)
 
@@ -2669,7 +2669,7 @@ docker run -d --name dry58-pg -e POSTGRES_PASSWORD=dry58 -e POSTGRES_DB=drydock 
   -p 127.0.0.1:5455:5432 postgres:16
 (cd daemon && node --import tsx ../scripts/verify/proxy-tcp.mts &)   # :5456 → :5455, control :5457
 
-(cd daemon && DRYDOCK_PORT=4372 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
+(cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5370 DRYDOCK_PORT=4372 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
    DRYDOCK_DATABASE_URL='postgres://postgres:dry58@127.0.0.1:5456/drydock' \
    node --import tsx src/index.ts &)
 ```
@@ -3752,3 +3752,23 @@ throwaway Postgres, about three minutes. `DEFAULTS=1` runs the shipped numbers.
 
 The unpatched daemon fails 25 and skips the three checks that need the gate's
 own file (it reports one in their place).
+
+## browser-origin.mts and browser-origin-ui.mts (DRY-145)
+
+With sign-in off, a browser page or a host name the daemon doesn't know is
+refused. Run both when touching `daemon/src/browser-check.ts` or the order of
+what `server.ts` does before its routes. Rigs in the files' headers.
+
+`browser-origin.mts` makes its own requests (ports 4440-4448, under a minute,
+in CI): one daemon bound to a Docker bridge address, others on loopback.
+`browser-origin-ui.mts` drives Firefox and Chromium against dev and prod shells
+on their real ports, inside a container, so it is run by hand.
+
+| | with the change | unpatched daemon fails |
+|---|---|---|
+| `browser-origin.mts` (`DAEMON_ROOT`) | 157 | 72 |
+| `browser-origin-ui.mts` (`DAEMON_SRC`) | 58 | 28 |
+
+**Other browser rigs here:** a shell on any port but 5320 and 5321 needs
+`DRYDOCK_ALLOWED_ORIGINS` on a daemon with no password, which the commands
+above set.

@@ -87,6 +87,8 @@ async function host(mode: string, timeoutMs: number): Promise<void> {
       TMPDIR: `${VERIFY}/tmp`,
       DRYDOCK_PORT: String(PORT),
       DRYDOCK_HOST: "127.0.0.1",
+      // The shell this drives is on a port the daemon would refuse (DRY-145).
+      DRYDOCK_ALLOWED_ORIGINS: new URL(SHELL).origin,
       DRYDOCK_TRACKER: "fixture",
       DRYDOCK_REPO_PATHS: `drydock=${VERIFY}/repo,switchyard=${VERIFY}/repo`,
       DRYDOCK_SESSIONS_DIR: `${VERIFY}/sessions/`,
