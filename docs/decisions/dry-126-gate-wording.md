@@ -7,7 +7,7 @@ The design was waived for this wording and the one new line, nothing else.
 | mode | a gate is raised for |
 |---|---|
 | `manual` | every gated tool |
-| `acceptEdits` | the same, file edits excepted |
+| `acceptEdits` | the same, except file edits inside the working directory (`dry-141-accept-edits.md`) |
 | `auto` | an `ask` rule, repeated blocks, a critical-path `rm` and other calls the CLI insists on |
 | `bypassPermissions` | an `ask` rule, and the calls the CLI always prompts for |
 | `dontAsk` | nothing: the CLI refuses what no rule allows |

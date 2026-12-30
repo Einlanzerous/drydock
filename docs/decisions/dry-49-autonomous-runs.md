@@ -30,7 +30,7 @@ ignored in a mode that doesn't ask.
 | mode | Bash / WebFetch | Edit / Write |
 |---|---|---|
 | `manual` (default) | Drydock gate | Drydock gate |
-| `acceptEdits` | Drydock gate | passes silently |
+| `acceptEdits` | Drydock gate | passes inside the working directory; a gate outside it or on a protected path (`dry-141-accept-edits.md`) |
 | `bypassPermissions` | passes | passes |
 | `auto` | the CLI's classifier decides, and can now and then ask | the same |
 | `dontAsk` | refused unless an allow rule covers it | the same |
@@ -43,7 +43,9 @@ gate in every mode but `dontAsk` (`dry-123-one-approval.md`).
 `acceptEdits` needs the daemon's own check (`EDIT_TOOLS` in server.ts), not just
 the flag: `PreToolUse` fires in *every* mode, so without it Drydock would raise
 its own gate for exactly the edits the mode says to stop asking about — moving
-the interruption rather than removing it.
+the interruption rather than removing it. Since DRY-141 that check raises no gate
+up front and doesn't answer either: the CLI decides, and if it asks, the gate
+comes up through `PermissionRequest`.
 
 **Then do it again with a prompt that WRITES a file, not one that runs Bash.**
 A Bash-only probe cannot catch the worst failure this feature has: any tool the

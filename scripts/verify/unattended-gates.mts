@@ -407,7 +407,7 @@ async function handoffs(): Promise<void> {
   lines = await run({ permissionMode: "acceptEdits", acceptGates: true, args: ["--stub-report=auto"] });
   check(
     "a hook reported another mode: both",
-    lines === `- Permission mode: acceptEdits (asks before commands) | - Last reported by the CLI: auto (${RARELY})`,
+    lines === `- Permission mode: acceptEdits (asks before commands and edits outside its directory) | - Last reported by the CLI: auto (${RARELY})`,
     lines,
   );
   lines = await run({ permissionMode: "auto", args: ["--stub-subagent=plan"] });
