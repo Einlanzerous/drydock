@@ -7,14 +7,22 @@ here, and when the two disagree, this file wins.
 
 ## What this review is for
 
-There are **no automated tests in this repo.** `pr-checks.yml` runs the daemon
-typecheck, `vue-tsc -b && vite build`, the `scripts/` typecheck, and a diff
-proving the two `protocol.ts` copies haven't drifted. That is the whole of CI.
-Green means *it compiles* — it has never meant *it works*, and DRY-52 says so in
-the workflow's own header.
+`pr-checks.yml` runs the daemon typecheck, `vue-tsc -b && vite build`, the
+`scripts/` typecheck, a diff proving the two `protocol.ts` copies haven't
+drifted, and since DRY-146 a first tier of behaviour checks:
+
+- **in CI:** the unit tests in `daemon/test/` (spawn environment rules, token
+  signing and the token file, config parsing) and the harnesses listed in
+  `scripts/verify/ci.mts` (access tokens in each sign-in mode on both state
+  backends, gates and hooks against a stand-in CLI, a session's life, ticket run
+  start and endings);
+- **by hand:** everything else. No browser runs, so nothing in `shell/` is
+  checked beyond compiling; no real `claude` runs; nothing touches the deploy,
+  Jira, or the harnesses `scripts/verify/README.md` lists as not run.
 
 So: assume type errors and drift are handled, and don't spend the review on
-them. Spend it on the four things nothing else in this pipeline can see.
+them. A green run is evidence for the list above and for nothing else. Spend the
+review on the four things nothing else in this pipeline can see.
 
 1. **Does the change do what its ticket asked?**
 2. **Does it kill, strand, or silently degrade a session that is already

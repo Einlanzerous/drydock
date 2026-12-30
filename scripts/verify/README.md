@@ -1,13 +1,46 @@
 # Verification harnesses
 
-There are no automated tests in this repo; the curls in `docs/decisions/` are
-the regression
-suite. These are the part of that suite the curls can't express.
+The curls in `docs/decisions/` are the regression suite; these are the part of
+that suite the curls can't express.
 
-None of these RUNS in CI or on install. Since DRY-80 they are all
-**typechecked** there — see [Running these](#running-these) — which is a
-different claim and a much weaker one: green means the harness compiles, never
-that it still asserts anything.
+**Some of them run on every pull request** (DRY-146); see
+[What CI runs](#what-ci-runs). The rest are run by hand. All of them are
+**typechecked** in CI since DRY-80 — see [Running these](#running-these) — which
+for the ones run by hand means the harness compiles, never that it still asserts
+anything.
+
+## What CI runs
+
+The list is `ci.mts`, one line per harness, in four groups that run side by side:
+
+| group | harnesses |
+|---|---|
+| `access` | `read-token`, `answer-token`, `start-prefix`, `tool-history`, `tracker-cache-unit`, `ticket-brief`, `tracker-getticket`, `ticket-thread` |
+| `sessions` | `agent-caption`, `permission-mode`, `hands-off`, `accept-edits`, `unattended-gates`, `mcp-gate`, `gate-lifetime`, `hook-settings`, `early-hooks`, `boot-during-exit`, `confirmed-stop`, `presence`, `health` |
+| `ticket-runs` | `ticket-runs` |
+| `run-endings` | `ticket-run-endings` |
+
+It also runs the unit tests (`bun run --filter '@drydock/daemon' test`, files in
+`daemon/test/`). No real `claude` runs: the harnesses with a real-CLI part run
+with `STUB_ONLY=1`, and `tool-history` and `hook-settings` skip their parts that
+compare against an older release. `ci.mts` fails on any other SKIP.
+
+One group by hand, with a throwaway Postgres in `DRY106_DATABASE_URL` and
+`DRY110_DATABASE_URL`, preferably in a container as for `ticket-runs.mts`:
+
+```sh
+(cd daemon && node --import tsx ../scripts/verify/ci.mts access)
+```
+
+**Still by hand**, and why:
+
+| not in CI | why |
+|---|---|
+| every browser harness (`auth`, `sidebar`, `desk-*` and the others in `tsconfig.browser.json`) | needs a browser |
+| `parent-plan-prompt`; the second tier of the `STUB_ONLY` ones | needs a real `claude` |
+| `spawn-env`, `spawn-replay`, `run-result`, `worktree-reap`, `tracker-deadline`, `timings` | need daemons or proxies started by hand |
+| `hook-origin`, `store-errors` | start or stop containers, and `hook-origin` binds the machine's own network addresses; neither has been tried on a runner |
+| `deploy-probe`, `prod-restart`, `drift.sh` | the deploy, a systemd user manager, or a migration run that edits files in place |
 
 Three groups:
 

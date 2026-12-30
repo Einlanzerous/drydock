@@ -130,9 +130,12 @@ restart it to test things.
   digest from `docker buildx imagetools inspect <image>:<tag>` (nginx and `oven/bun` here) and keep the
   tag, which the base-image check reads. A pinned base gets no security fixes until someone refreshes it.
   The shared reviewer stays on construct-server's `@main` on purpose.
-- CI (`pr-checks.yml`) is a compile gate only: typechecks, the shell build, and
-  the two-copy `protocol.ts` drift check. There are no automated tests, so green
-  means it compiles; everything else is verified by hand. The `pr-review.yml`
+- CI (`pr-checks.yml`) compiles (typechecks, the shell build, the two-copy
+  `protocol.ts` drift check) and runs a first tier of behaviour checks (DRY-146):
+  the unit tests in `daemon/test/` (`bun run --filter '@drydock/daemon' test`) and
+  the harnesses listed in `scripts/verify/ci.mts`, which need no browser and no
+  real `claude`. The shell, the real CLI, the deploy and every other harness are
+  still verified by hand. The `pr-review.yml`
   reviewer is advisory, not required: grey means triage declined (push a fix and
   it goes grey unless the PR has the `review:always` label or you comment
   `@claude review`), green means a reviewer ran, red means it failed or found
