@@ -263,19 +263,25 @@ async function start(port: number, extra: Record<string, string>, keep = `${VERI
   };
 }
 
-/** Guesses checked while `during` runs under `floods`, once the log has settled. */
-async function counted(d: Daemon, ms: number, floods: () => { stop: () => Promise<number> }[], during?: () => Promise<void>): Promise<{ checked: number; sent: number }> {
+/**
+ * Guesses checked while `during` runs under `floods`, once the log has settled.
+ * `ran` is how long the flood really lasted: `during` can outlast `ms`, and the
+ * bound grows with it.
+ */
+async function counted(d: Daemon, ms: number, floods: () => { stop: () => Promise<number> }[], during?: () => Promise<void>): Promise<{ checked: number; sent: number; ran: number }> {
   // Saved-up turns come back first, so every window starts from the same place.
   await sleep(BURST * INTERVAL_MS + 500);
   const before = d.checked();
+  const t0 = performance.now();
   const running = floods();
   const end = sleep(ms);
   await during?.();
   await end;
   const sent = (await Promise.all(running.map((f) => f.stop()))).reduce((a, b) => a + b, 0);
+  const ran = performance.now() - t0;
   // An answer can be 1.5s behind its check, and the log line comes after it.
   await sleep(2500);
-  return { checked: d.checked() - before, sent };
+  return { checked: d.checked() - before, sent, ran };
 }
 
 /** Sign in as a person would: try, and on "try again" do so a second later. */
@@ -350,7 +356,7 @@ async function scenarios(d: Daemon, tier: "single" | "multi"): Promise<void> {
     await sleep(2000);
     fromHere = await login(port, "owner", PASSWORD);
   });
-  check(`no more than ${limit(6000)} checked`, eight.checked <= limit(6000), `${eight.checked}`);
+  check(`no more than ${limit(eight.ran)} checked in ${(eight.ran / 1000).toFixed(1)}s`, eight.checked <= limit(eight.ran), `${eight.checked}`);
   check(`a ninth address is in within ${manyMs}ms`, fromHere?.status === 200 && fromHere.ms <= manyMs, `HTTP ${fromHere?.status} in ${fromHere?.ms.toFixed(0)}ms`);
 
   console.log("\n a known browser is bounded too");

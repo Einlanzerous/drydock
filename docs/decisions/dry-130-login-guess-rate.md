@@ -12,7 +12,8 @@ full, so the right password got a 429 most of the time.
 
 A check needs a turn (`daemon/src/auth/guess-gate.ts`). Four can be saved up and
 one comes back each second, so at most `4 + seconds` passwords are checked: 34
-in 30s, whatever is sent. A right password and a database outage give the turn
+in 30s, whatever is sent. That is for everybody without a device token (below)
+together; each account whose token is presented has the same again. A right password and a database outage give the turn
 back. The answer delay stays as it was.
 
 Holding the slot through the delay, which the ticket suggests, bounds the rate
