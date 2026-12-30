@@ -217,6 +217,19 @@ Tailscale or a LAN you trust, and not fine on anything reachable more widely.
 The daemon logs a warning at boot when it is bound to a non-loopback address
 with no password, so a host in that state says so rather than being discovered.
 
+With no password it also refuses browser pages and host names it doesn't know
+(DRY-145; the rule and the two settings are in the README and `.env.example`).
+The shell container on `:5321`, opened by `localhost`, IP or the machine's name,
+needs nothing. Any other address for the shell or the daemon needs
+`DRYDOCK_ALLOWED_ORIGINS` or `DRYDOCK_ALLOWED_HOSTS` in `~/.drydock/prod/.env`,
+and the shell's banner and the daemon log say which. A monitor that calls
+`/healthz` by a name the daemon doesn't trust gets only `ok` and `status`.
+
+**A proxy in front of a daemon with no password must pass `Host` through
+unchanged.** One that rewrites it to an IP or to `localhost` lets a page that
+rebound its name to the proxy read `GET` answers, since those carry no `Origin`.
+`proxy_set_header Host $http_host;` in nginx.
+
 Turning it on is one line in `~/.drydock/prod/.env` and a restart:
 
 ```sh

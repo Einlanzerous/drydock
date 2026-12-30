@@ -18,7 +18,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = path.resolve(HERE, "../..");
 export const ROOT = path.resolve(process.env.DAEMON_ROOT ?? REPO);
 export const PORT = Number(process.env.PORT ?? 4422);
-export const DATABASE_URL = process.env.DRY106_DATABASE_URL;
+export const DATABASE_URL = process.env.DRY145_DATABASE_URL ?? process.env.DRY106_DATABASE_URL;
 export const ONLY = process.env.ONLY?.split(",");
 /**
  * Three times the default, for read-token.mts: the replay of a full ring has to

@@ -16,7 +16,10 @@ export VERIFY_DIR=$(mktemp -d /tmp/drydock-verify.XXXXXX)
 export DRYDOCK_SESSIONS_DIR=$VERIFY_DIR/sessions/
 echo "teardown needs: export DRYDOCK_SESSIONS_DIR=$DRYDOCK_SESSIONS_DIR"   # a later shell will not have it
 # 1. Throwaway daemon. Real env beats .env (a fresh worktree has no .env).
-cd daemon && DRYDOCK_PORT=4399 DRYDOCK_HOST=127.0.0.1 node --import tsx src/index.ts &
+# DRYDOCK_ALLOWED_ORIGINS names the shell below: with sign-in off the daemon
+# refuses a page on any port but 5320 and 5321 (DRY-145).
+cd daemon && DRYDOCK_PORT=4399 DRYDOCK_HOST=127.0.0.1 DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5399 \
+  node --import tsx src/index.ts &
 
 # 2. Dev shell on a spare port. VITE_DAEMON_URL is REQUIRED — it's baked in at
 #    vite server start and is the only override that survives (see below).
@@ -50,6 +53,7 @@ at a time:
 ```sh
 env $(env | grep -o '^DRYDOCK_[A-Z_0-9]*' | sed 's/^/-u /' | tr '\n' ' ') \
   DRYDOCK_PORT=4399 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
+  DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5399 \
   DRYDOCK_SESSIONS_DIR=${VERIFY_DIR:?run step 0 first}/sessions/ DRYDOCK_STATE_FILE=$VERIFY_DIR/s.json \
   TMPDIR=$(mkdir -p $VERIFY_DIR/tmp && echo $VERIFY_DIR/tmp) \
   node --import tsx src/index.ts
