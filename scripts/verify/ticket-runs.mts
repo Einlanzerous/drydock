@@ -337,6 +337,10 @@ const env = (extra: Record<string, string> = {}): Record<string, string> => ({
   DRYDOCK_TICKET_RUN_CONFIRM_MS: String(CONFIRM_MS),
   DRYDOCK_TICKET_RUNS_MAX: "0",
   DRYDOCK_SPAWN_READY_MS: "3000",
+  // Nothing here is about the reaper, and its boot sweep removes an earlier
+  // section's finished worktree while a check is comparing the list before and
+  // after a refusal (DRY-146, seen on a CI runner).
+  DRYDOCK_WORKTREE_REAP_MS: "0",
   ...extra,
 });
 
