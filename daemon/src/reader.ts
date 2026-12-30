@@ -147,7 +147,15 @@ export class Readers {
     return true;
   }
 
-  /** The same, for a socket. */
+  /**
+   * Whether this carries a token that is good. Only ever asked of a request
+   * `handle` passed on, which is one for a route that answers anybody (DRY-145).
+   */
+  holdsToken(req: http.IncomingMessage, url: URL): boolean {
+    return typeof this.resolve(req, url) === "object";
+  }
+
+  /** The same as `handle`, for a socket. */
   handleUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL): boolean {
     const caller = this.resolve(req, url);
     if (caller === "none") return false;

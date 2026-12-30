@@ -22,7 +22,7 @@
 //
 //   cd daemon
 //   env $(env | grep -o '^DRYDOCK_[A-Z_0-9]*' | sed 's/^/-u /' | tr '\n' ' ') \
-//     DRYDOCK_PORT=4398 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
+//     DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5398 DRYDOCK_PORT=4398 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
 //     DRYDOCK_STATE_FILE=/tmp/dry105/s.json \
 //     DRYDOCK_SESSIONS_DIR=/tmp/dry105/sessions-4398 node --import tsx src/index.ts
 //   cd shell && VITE_DAEMON_URL=http://127.0.0.1:4398 bunx vite --port 5398 --strictPort

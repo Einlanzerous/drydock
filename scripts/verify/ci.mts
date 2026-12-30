@@ -37,6 +37,7 @@ const CHECKS: Check[] = [
   { name: "answer-token", group: "access" },
   { name: "start-prefix", group: "access" },
   { name: "login-rate", group: "access" },
+  { name: "browser-origin", group: "access" },
   // Its last section reads the sessions dir with the previous release.
   { name: "tool-history", group: "access", maySkip: ["the sidecar is not read as a session"] },
   { name: "tracker-cache-unit", group: "access" },
