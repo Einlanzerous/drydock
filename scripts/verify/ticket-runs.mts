@@ -308,15 +308,30 @@ function processesOf(id: string): number[] {
 }
 /** Only ever what this harness's own daemons started. */
 function endStandIns(): void {
-  for (const id of ran()) {
-    for (const pid of processesOf(id)) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        /* gone */
-      }
+  for (const pid of [...ran().flatMap(processesOf), ...lingerers()]) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* gone */
     }
   }
+}
+
+/**
+ * What the LINGER stand-ins left working in the scratch directory. No session
+ * id leads to them, and they outlive the run by most of their 45s (DRY-146).
+ */
+function lingerers(): number[] {
+  return fs
+    .readdirSync("/proc")
+    .filter((p) => {
+      try {
+        return /^\d+$/.test(p) && fs.readlinkSync(`/proc/${p}/cwd`).startsWith(`${VERIFY}/`);
+      } catch {
+        return false;
+      }
+    })
+    .map(Number);
 }
 
 // --- the daemon ---------------------------------------------------------------
