@@ -422,6 +422,9 @@ function sessionEnv(d: Daemon, id: string): Record<string, string> {
   return meta.env;
 }
 
+/** What only the hook rule answers, so that no other 403 can stand in for it. */
+const HOOK_RULE = "hooks are not taken from a browser";
+
 async function hooks(d: Daemon, id: string): Promise<void> {
   const hookEnv = sessionEnv(d, id);
   const headers = {
@@ -432,7 +435,7 @@ async function hooks(d: Daemon, id: string): Promise<void> {
   const body = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" } });
   for (const [label, extra] of [
     ["an Origin it would otherwise trust", { Origin: `http://${d.host}:5321` }],
-    ["another origin", { Origin: EVIL }],
+    // Not one the browser check would refuse first: that one never gets here.
     ["Sec-Fetch-Site", { "Sec-Fetch-Site": "same-origin" }],
   ] as [string, Record<string, string>][]) {
     // A gate is held open, so a status that never comes means it was taken.
@@ -440,7 +443,7 @@ async function hooks(d: Daemon, id: string): Promise<void> {
       request(d, "POST", "/hook/pretooluse", { ...headers, ...extra }, body).catch(() => undefined),
       sleep(1_000).then(() => undefined),
     ]);
-    check(`a hook with ${label}: refused`, r?.status === 403, r ? short(r) : "still open: a gate was raised");
+    check(`a hook with ${label}: refused`, r?.status === 403 && r.json.error === HOOK_RULE, r ? short(r) : "still open: a gate was raised");
     await clearGates(d, id);
   }
 
@@ -645,7 +648,7 @@ async function signedIn(mode: "single" | "multi"): Promise<void> {
     ["Sec-Fetch-Site", { "Sec-Fetch-Site": "cross-site" }],
   ] as [string, Record<string, string>][]) {
     const r = await request(d, "POST", "/hook/stop", { ...hook, ...extra }, "{}");
-    check(`a hook with ${label}: refused`, r.status === 403, short(r));
+    check(`a hook with ${label}: refused`, r.status === 403 && r.json.error === HOOK_RULE, short(r));
   }
   const real = await request(d, "POST", "/hook/stop", hook, "{}");
   check("a hook without either is taken", real.status === 200, short(real));

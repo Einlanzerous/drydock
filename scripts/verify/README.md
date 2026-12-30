@@ -3766,7 +3766,7 @@ on their real ports, inside a container, so it is run by hand.
 
 | | with the change | unpatched daemon fails |
 |---|---|---|
-| `browser-origin.mts` (`DAEMON_ROOT`) | 157 | 72 |
+| `browser-origin.mts` (`DAEMON_ROOT`) | 156 | 71 |
 | `browser-origin-ui.mts` (`DAEMON_SRC`) | 58 | 28 |
 
 **Other browser rigs here:** a shell on any port but 5320 and 5321 needs
