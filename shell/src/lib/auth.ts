@@ -24,6 +24,30 @@ export interface AuthUser {
  */
 const TOKEN_KEY = `drydock:token:${DAEMON_HTTP}`;
 
+/**
+ * Proof that this browser has signed in here before (DRY-130). Sent with a
+ * password so that somebody else's flood of wrong ones can't hold it up. It
+ * opens nothing, and so it outlives signing out.
+ */
+const DEVICE_KEY = `drydock:device:${DAEMON_HTTP}`;
+
+function readDevice(): string | undefined {
+  try {
+    return localStorage.getItem(DEVICE_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function storeDevice(value: unknown): void {
+  if (typeof value !== "string") return;
+  try {
+    localStorage.setItem(DEVICE_KEY, value);
+  } catch {
+    /* see readStored */
+  }
+}
+
 function readStored(): string | null {
   try {
     return localStorage.getItem(TOKEN_KEY);
@@ -132,6 +156,7 @@ async function confirmToken(): Promise<void> {
     if (res.ok) {
       const body = await res.json();
       if (body?.user) user.value = body.user;
+      storeDevice(body?.device);
     }
     // A 401 has already been handled inside authFetch (token dropped). A 503 is
     // deliberately left alone: the accounts store being unreachable must not
@@ -146,13 +171,14 @@ export async function signIn(name: string, password: string): Promise<void> {
   const res = await fetch(`${DAEMON_HTTP}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, password }),
+    body: JSON.stringify({ name, password, device: readDevice() }),
     signal: AbortSignal.timeout(15_000),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body?.error ?? `daemon returned ${res.status}`);
   if (!body?.token) throw new Error("daemon returned no token");
   store(body.token);
+  storeDevice(body.device);
   // `store` has already derived this from the token; the daemon's answer is
   // preferred when it gives one, since it is the authority on a rename.
   if (body.user) user.value = body.user;

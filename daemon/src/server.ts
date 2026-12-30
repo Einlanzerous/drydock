@@ -32,6 +32,7 @@ import {
 import { WorktreeReaper } from "./worktree-reaper.js";
 import type { ClientMessage, EventMessage, SessionVisibility } from "./protocol.js";
 import { AccessTokens } from "./auth/access-tokens.js";
+import { GuessGate, laneOf } from "./auth/guess-gate.js";
 import { Auth, BadRequest, NotSupported, type Identity } from "./auth/index.js";
 import { Readers } from "./reader.js";
 import { TicketRuns } from "./ticket-runs.js";
@@ -263,28 +264,31 @@ const RUN_STOPPING = "Drydock is stopping this run, which failed to start";
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 
 /**
- * How many password checks may run at once (DRY-27).
+ * How fast passwords are checked (DRY-27, DRY-130). See auth/guess-gate.ts for
+ * the bound and why it is not a lockout.
  *
- * scrypt is memory-hard on purpose — ~16 MiB and ~50ms per attempt — which is
- * the property that makes it worth using and also a lever anybody who can reach
- * the port can pull, since `/api/auth/login` is by definition answered before
- * anyone has proved anything. Four is past any human's concurrency and far
- * short of a machine's.
- *
- * Deliberately not a per-IP lockout: those are evaded by using more sources and
- * are a way to lock a real person out of a daemon holding their live agents.
+ * Browsers that have signed in before wait at a gate of their account's own, so
+ * that a flood from the same address (everybody behind one proxy) can't hold
+ * them up. Everybody else shares one.
  */
-const MAX_CONCURRENT_LOGINS = 4;
-let loginsInFlight = 0;
+const loginGateOptions = {
+  burst: CONFIG.auth.loginBurst,
+  intervalMs: CONFIG.auth.loginIntervalMs,
+  maxWaitMs: CONFIG.auth.loginMaxWaitMs,
+};
+const strangers = new GuessGate(loginGateOptions);
+/** One per account that has presented a device token, so bounded by accounts. */
+const knownDevices = new Map<string, GuessGate>();
+/** At most one "turned away" line a minute: a flood would choose the log's size. */
+const LOGIN_BUSY_LOG_EVERY_MS = 60 * 1000;
+let loginBusyLoggedAt = -Infinity;
+let loginsTurnedAway = 0;
 
 /**
  * Consecutive failed sign-ins, and the delay they buy.
  *
- * The concurrency cap above bounds how much work arrives at once; it does not
- * bound how many GUESSES an attacker gets, because a patient one simply sends
- * them four at a time. This does: each failure adds a delay to the ANSWER, so
- * the millionth guess costs a second and a half whether or not anybody is in a
- * hurry.
+ * Each failure adds a delay to the ANSWER, which slows somebody trying one
+ * password at a time. It does not bound a flood; the gate above does (DRY-130).
  *
  * Delay rather than lockout, deliberately. A lockout on a daemon holding
  * somebody's live agents is a denial of service anybody can trigger from
@@ -648,24 +652,35 @@ const server = http.createServer(async (req, res) => {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return send(res, 400, { error: "body must be a JSON object" });
       }
-      // Password hashing is deliberately expensive — scrypt at ~16 MiB and
-      // ~50ms a go — which on a public endpoint is a lever somebody else can
-      // pull. Bounding how many run AT ONCE bounds both without a lockout: a
-      // real person never sees it, and there is no per-source bookkeeping to
-      // get wrong or to be evaded by using more sources.
-      if (loginsInFlight >= MAX_CONCURRENT_LOGINS) {
-        log.warn("login refused — too many at once", { inFlight: loginsInFlight });
+      // Waits for a turn before the password is looked at (DRY-130): scrypt is
+      // ~16 MiB and ~50ms a go, and each check is a guess. A caller who hangs
+      // up while waiting is dropped from the queue.
+      const account = await auth.deviceAccount(body.device, body.name);
+      let gate = strangers;
+      if (account) {
+        gate = knownDevices.get(account) ?? new GuessGate(loginGateOptions);
+        knownDevices.set(account, gate);
+      }
+      const gone = new AbortController();
+      if (res.destroyed) gone.abort();
+      res.once("close", () => gone.abort());
+      const turn = await gate.enter(account ?? laneOf(req.socket.remoteAddress), gone.signal);
+      if (!turn) {
+        loginsTurnedAway += 1;
+        if (Date.now() - loginBusyLoggedAt >= LOGIN_BUSY_LOG_EVERY_MS) {
+          log.warn("login refused — too many at once", {
+            from: req.socket.remoteAddress,
+            turnedAway: loginsTurnedAway,
+          });
+          loginBusyLoggedAt = Date.now();
+          loginsTurnedAway = 0;
+        }
         return send(res, 429, { error: "too many sign-ins at once — try again in a moment" });
       }
-      loginsInFlight += 1;
-      let outcome;
-      try {
-        outcome = await auth.login(body.name, body.password);
-      } finally {
-        // In a `finally`, because a rejection here would otherwise leak a slot
-        // permanently and the fourth failure would close the door for good.
-        loginsInFlight -= 1;
-      }
+      const outcome = await auth.login(body.name, body.password);
+      // Only a 401 was a guess. A right password costs nothing, and neither does
+      // a database outage (503).
+      if (outcome.status !== 401) turn.refund();
       if (!outcome.ok) {
         // A 503 is the store being unreachable, not a wrong password — counting
         // it would let a database outage throttle the owner's real login the
@@ -690,6 +705,8 @@ const server = http.createServer(async (req, res) => {
         token: outcome.token,
         user: { id: outcome.identity!.id, name: outcome.identity!.name },
         expiresInMs: CONFIG.auth.sessionTtlMs,
+        // Kept by the shell past sign-out, and sent with the next password.
+        device: auth.deviceToken(outcome.identity!),
       });
     }
 
@@ -731,7 +748,12 @@ const server = http.createServer(async (req, res) => {
 
     /** Who the caller currently is, for a shell restoring a stored token. */
     if (pathname === "/api/auth/me" && req.method === "GET") {
-      return send(res, 200, { user: { id: me().id, name: me().name }, mode: auth.mode });
+      return send(res, 200, {
+        user: { id: me().id, name: me().name },
+        mode: auth.mode,
+        // So a browser already signed in has one before it next needs it (DRY-130).
+        ...(auth.enabled ? { device: auth.deviceToken(me()) } : {}),
+      });
     }
 
     // --- Accounts (DRY-27, multi-user only) --------------------------------
