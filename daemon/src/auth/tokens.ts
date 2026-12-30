@@ -39,8 +39,11 @@ const VERSION = "dd1";
  * Hence a separate audience with a 60s life. A leaked `stream` token buys a
  * minute of one connection; it cannot spawn a command. The `api` token never
  * appears in a URL.
+ *
+ * `device` says only that this browser has signed in to the account before
+ * (DRY-130). It opens nothing: it picks which queue a password waits in.
  */
-export type Audience = "api" | "stream";
+export type Audience = "api" | "stream" | "device";
 
 /** Claims. Short keys because this rides in a URL for the stream audience. */
 interface Claims {

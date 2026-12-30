@@ -420,6 +420,15 @@ export const CONFIG = {
      * is worse than one that refuses to start.
      */
     multiUser: MULTI_USER,
+    /**
+     * How fast passwords are checked (DRY-130): `loginBurst` straight away, then
+     * one every `loginIntervalMs`. A request that can't be served within
+     * `loginMaxWaitMs` is told to try again, which has to stay under the 15 s
+     * the shell waits for an answer.
+     */
+    loginBurst: num(process.env.DRYDOCK_LOGIN_BURST, 4),
+    loginIntervalMs: num(process.env.DRYDOCK_LOGIN_INTERVAL_MS, 1000),
+    loginMaxWaitMs: num(process.env.DRYDOCK_LOGIN_MAX_WAIT_MS, 10 * 1000),
   },
 
   /** Scrollback ring-buffer cap per session, in bytes (~1 MiB). */

@@ -3686,3 +3686,18 @@ a 60 second foreground tool call (0.43s; 1.28s). To measure again, add a
 `sleep 60` `Stop` hook in an uncommitted `.claude/settings.local.json` in the
 session's directory and time the terminal's data frames.
 `ScheduleWakeup`, a subagent's report and `StopFailure` were not tried.
+
+## login-rate.mts (DRY-130)
+
+Wrong passwords side by side are checked at a bounded rate, and the right one
+still gets in meanwhile. Run it when touching `daemon/src/auth/guess-gate.ts` or
+the login route. Rig in the file's header: two daemons it starts itself and a
+throwaway Postgres, about three minutes. `DEFAULTS=1` runs the shipped numbers.
+
+| 40 checks | passed | checked in 30s (one password / accounts) |
+|---|---|---|
+| with the change | 40 | 153 / 154 at a 200ms interval; 33 / 33 as shipped |
+| `DAEMON_ROOT` at 5a1ea54 | 12 | 2533 / 2179, limit 156 |
+
+The unpatched daemon fails 25 and skips the three checks that need the gate's
+own file (it reports one in their place).

@@ -22,6 +22,13 @@ import { bearerFrom, mintToken, verifyToken, type Audience, type Identity } from
 const STREAM_TTL_MS = 60_000;
 
 /**
+ * How long a browser is remembered as having signed in (DRY-130). Well past a
+ * session's life, because it matters when the session has run out. A password
+ * change ends it early.
+ */
+const DEVICE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+/**
  * How long an identity is reused before the users table is consulted again
  * (multi-user only).
  *
@@ -342,6 +349,37 @@ export class Auth {
       "stream",
       STREAM_TTL_MS,
     );
+  }
+
+  /** Given to a browser that has proved it may sign in; see `deviceAccount`. */
+  deviceToken(identity: Identity): string {
+    return mintToken(
+      { id: identity.id, name: identity.name, tokenEpoch: identity.epoch },
+      "device",
+      DEVICE_TTL_MS,
+    );
+  }
+
+  /**
+   * The account a sign-in attempt's device token vouches for (DRY-130), when it
+   * is the account being signed in to. Without the second condition anybody with
+   * one account would have a queue of their own for guessing at the others.
+   */
+  async deviceAccount(token: unknown, name: unknown): Promise<string | undefined> {
+    if (!this.enabled || typeof token !== "string") return undefined;
+    const result = verifyToken(token, "device");
+    if (!result.ok) return undefined;
+    const given = typeof name === "string" ? name.trim() : "";
+    const wanted = given || (this.mode === "single" ? CONFIG.auth.user : "");
+    const current =
+      this.mode === "multi"
+        ? await this.stillValid(result.identity)
+        : result.identity.epoch === this.credentialEpoch()
+          ? { ok: true as const, identity: { ...result.identity, name: CONFIG.auth.user } }
+          : { ok: false as const };
+    return current.ok && current.identity.name.toLowerCase() === wanted.toLowerCase()
+      ? current.identity.id
+      : undefined;
   }
 
   /**
