@@ -40,6 +40,7 @@ One group by hand, with a throwaway Postgres in `DRY106_DATABASE_URL`,
 | `parent-plan-prompt`; the second tier of the `STUB_ONLY` ones | needs a real `claude` |
 | `spawn-env`, `spawn-replay`, `run-result`, `worktree-reap`, `tracker-deadline`, `timings` | need daemons or proxies started by hand |
 | `hook-origin`, `store-errors` | start or stop containers, and `hook-origin` binds the machine's own network addresses; neither has been tried on a runner |
+| `container` | builds a multi-gigabyte image, runs the real `claude` in it and downloads from the npm registry |
 | `deploy-probe`, `prod-restart`, `drift.sh` | the deploy, a systemd user manager, or a migration run that edits files in place |
 
 Three groups:
@@ -3752,3 +3753,15 @@ throwaway Postgres, about three minutes. `DEFAULTS=1` runs the shipped numbers.
 
 The unpatched daemon fails 25 and skips the three checks that need the gate's
 own file (it reports one in their place).
+
+## The contained run's image and command (DRY-154)
+
+`container.mts` builds `daemon/src/container/`, starts containers with the argv
+`runContainerArgv` returns, and tries to get out; then runs Claude Code in one
+against a stand-in model, and installs, typechecks and builds Drydock in another.
+Run it when touching that folder. Rig in the file's header: Docker, and about two
+minutes. No daemon and no credentials.
+
+It shows its own discrimination: each flag is taken out of the argv in turn and
+its check has to fail. 56 passed with the change; there is no earlier code to
+run it against.
