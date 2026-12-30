@@ -127,8 +127,8 @@ restart it to test things.
   moved under us. To refresh one by hand, until Renovate does it (SERV-180): take the SHA
   beside the new release tag from `git ls-remote --tags https://github.com/<owner>/<action>`
   (the `^{}` line if there is one) and update the version comment; for an image, take the
-  digest from `docker buildx imagetools inspect nginx:1.30-alpine` and keep the tag, which the
-  base-image check reads. A pinned base gets no security fixes until someone refreshes it.
+  digest from `docker buildx imagetools inspect <image>:<tag>` (nginx and `oven/bun` here) and keep the
+  tag, which the base-image check reads. A pinned base gets no security fixes until someone refreshes it.
   The shared reviewer stays on construct-server's `@main` on purpose.
 - CI (`pr-checks.yml`) is a compile gate only: typechecks, the shell build, and
   the two-copy `protocol.ts` drift check. There are no automated tests, so green

@@ -183,8 +183,8 @@ jobs:
           # don't (SERV-88). Two builds of ONE commit routinely disagree on digest
           # here — a job re-run, a workflow_dispatch on a commit its own push
           # already built, or now a release, where the push run and the called run
-          # build the same commit within seconds of each other. `nginx:1.27-alpine`
-          # is a floating tag that moves underneath us and the cache state differs.
+          # build the same commit within seconds of each other. The base image
+          # is pinned (SERV-540), but the cache state and the build's timestamps differ.
           # Comparing digests then invents drift that does not exist, while the
           # commit is what makes "is this the same code" answerable.
           #
