@@ -121,6 +121,7 @@ jobs:
     env:
       DRY106_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
       DRY110_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+      DRY130_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

@@ -15,7 +15,7 @@ The list is `ci.mts`, one line per harness, in four groups that run side by side
 
 | group | harnesses |
 |---|---|
-| `access` | `read-token`, `answer-token`, `start-prefix`, `tool-history`, `tracker-cache-unit`, `ticket-brief`, `tracker-getticket`, `ticket-thread` |
+| `access` | `read-token`, `answer-token`, `start-prefix`, `login-rate`, `tool-history`, `tracker-cache-unit`, `ticket-brief`, `tracker-getticket`, `ticket-thread` |
 | `sessions` | `agent-caption`, `permission-mode`, `hands-off`, `accept-edits`, `unattended-gates`, `mcp-gate`, `gate-lifetime`, `hook-settings`, `early-hooks`, `boot-during-exit`, `confirmed-stop`, `presence`, `health` |
 | `ticket-runs` | `ticket-runs` |
 | `run-endings` | `ticket-run-endings` |
@@ -25,8 +25,8 @@ It also runs the unit tests (`bun run --filter '@drydock/daemon' test`, files in
 with `STUB_ONLY=1`, and `tool-history` and `hook-settings` skip their parts that
 compare against an older release. `ci.mts` fails on any other SKIP.
 
-One group by hand, with a throwaway Postgres in `DRY106_DATABASE_URL` and
-`DRY110_DATABASE_URL`, preferably in a container as for `ticket-runs.mts`:
+One group by hand, with a throwaway Postgres in `DRY106_DATABASE_URL`,
+`DRY110_DATABASE_URL` and `DRY130_DATABASE_URL`, preferably in a container as for `ticket-runs.mts`:
 
 ```sh
 (cd daemon && node --import tsx ../scripts/verify/ci.mts access)
