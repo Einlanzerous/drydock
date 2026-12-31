@@ -17,6 +17,7 @@
 //
 // So PAINT_MS/READY_MS default to those. Env overrides exist for the harness's
 // own negative cases, not for tuning.
+// Set on the daemon, they need DRYDOCK_SESSION_ENV='STUB_*' beside them (DRY-147).
 //
 // Run through a shim named `claude` on the daemon's PATH — see the README rig,
 // which is also why every argument is ignored rather than parsed: the daemon

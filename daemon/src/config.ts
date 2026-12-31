@@ -10,6 +10,7 @@ import {
 // boot check and the behaviour it checks drift apart (DRY-84).
 import { deriveStaleAfterMs, deriveWatchGapMs } from "./tracker/cache.js";
 import { parseAllowedHosts, parseAllowedOrigins } from "./browser-check.js";
+import { parseSessionEnv } from "./supervisor/session-env.js";
 
 /**
  * Parse DRYDOCK_REPO_PATHS ("name=path,other=~/other") into a name→path map.
@@ -636,6 +637,12 @@ export const CONFIG = {
    * prompt, aliases — instead of a hardcoded bash. Override with DRYDOCK_SHELL.
    */
   defaultShell: process.env.DRYDOCK_SHELL ?? process.env.SHELL ?? "bash",
+
+  /**
+   * What sessions get of the daemon's environment beyond the built-in list
+   * (DRY-147, supervisor/session-env.ts, which holds both).
+   */
+  sessionEnv: parseSessionEnv(process.env.DRYDOCK_SESSION_ENV, CONFIG_ERRORS),
 
   /**
    * Where a ticket's repo maps on disk (DRY-9 ticket-spawn). A tracker repo
