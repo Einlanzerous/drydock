@@ -15,7 +15,7 @@
 // Daemons on :4440 (PORT) and the next port; a database proxy on PORT+2.
 // The accounts half needs a THROWAWAY database, and FAILS without one:
 //   docker run -d --rm --name dry130-pg -e POSTGRES_PASSWORD=dry130 \
-//     -p 127.0.0.1:4449:5432 postgres:16-alpine
+//     -p 127.0.0.1:4449:5432 --tmpfs /var/lib/postgresql/data postgres:16-alpine
 //   DRY130_DATABASE_URL=postgres://postgres:dry130@127.0.0.1:4449/postgres
 // Each run makes databases of its own there and drops them.
 // TIERS=single runs the first half alone. About three minutes for both.

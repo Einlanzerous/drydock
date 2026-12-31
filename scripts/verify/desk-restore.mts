@@ -53,7 +53,7 @@
 //
 //   # database tier only:
 //   docker run -d --name dry101-db -e POSTGRES_PASSWORD=dry101pw -e POSTGRES_USER=drydock \
-//     -e POSTGRES_DB=drydock -p 127.0.0.1:55101:5432 postgres:16-alpine
+//     -e POSTGRES_DB=drydock -p 127.0.0.1:55101:5432 --tmpfs /var/lib/postgresql/data postgres:16-alpine
 //
 //   (cd daemon && PATH="/tmp/dry101-bin:$PATH" \
 //      DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5401 DRYDOCK_PORT=4401 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d101 \

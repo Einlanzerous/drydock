@@ -16,7 +16,7 @@
 // With a THROWAWAY database in DRY131_DATABASE_URL it repeats the hook round
 // trip on Postgres, `multi` included:
 //   docker run -d --rm --name dry131-pg -e POSTGRES_PASSWORD=dry131 \
-//     -p 127.0.0.1:4449:5432 postgres:17-alpine
+//     -p 127.0.0.1:4449:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine
 //
 // HOW TO MAKE IT FAIL (CLAUDE.md trap 5): DAEMON_ROOT=<an unpatched checkout>.
 // The README lists the measured counts.

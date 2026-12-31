@@ -14,7 +14,7 @@
 // Ports 4420 (and 4421 for multi-user); PORT / MULTI_PORT override.
 // Section 9 needs a THROWAWAY database and SKIPS without one:
 //   docker run -d --rm --name dry110-pg -e POSTGRES_PASSWORD=dry110 \
-//     -p 127.0.0.1:55420:5432 postgres:17-alpine
+//     -p 127.0.0.1:55420:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine
 //   DRY110_DATABASE_URL=postgres://postgres:dry110@127.0.0.1:55420/postgres …
 // Section 10 (an older daemon reading the same sessions dir) SKIPS without
 // BASE_ROOT, a checkout of the release before this one:

@@ -7,7 +7,7 @@
 //
 // RIG — nothing to start by hand; it runs its own daemons on 4422-4424:
 //   docker run -d --rm --name dry106-pg -e POSTGRES_PASSWORD=dry106 \
-//     -p 127.0.0.1:55416:5432 postgres:17-alpine
+//     -p 127.0.0.1:55416:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine
 //   (cd daemon && DRY106_DATABASE_URL=postgres://postgres:dry106@127.0.0.1:55416/postgres \
 //     node --import tsx ../scripts/verify/read-token.mts)
 // A THROWAWAY database. Without one the three Postgres runs SKIP, `multi` among
