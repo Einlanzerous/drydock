@@ -69,9 +69,12 @@ by restarting :4317/:4318. The procedure is the repo skill
 `.claude/skills/verify/SKILL.md`: the rig, the `env -u` sweep, driving the UI and
 cleanup. Two rules it enforces, stated here because they bite silently:
 
-- **Real env wins over `.env`, and an agent Drydock spawned inherits prod's
-  `DRYDOCK_*`** (database URL, auth password, tracker token). Strip them; a
-  fresh worktree having no `.env` proves nothing.
+- **Real env wins over `.env`, and an agent session started before DRY-147
+  reached its daemon still carries prod's `DRYDOCK_*`** (database URL, auth
+  password, tracker token) for as long as it runs. Strip them; a fresh worktree
+  having no `.env` proves nothing. Newer sessions get only a named list
+  (`daemon/src/supervisor/session-env.ts`): a variable they need goes there or in
+  `DRYDOCK_SESSION_ENV`.
 - **Cleanup needs two filters.** Ctrl-C leaves detached supervisors behind. Kill
   them before removing the sessions dir, matching the sessions dir in argv AND
   the `node` exe; `pkill -f supervisor/main` kills your own session.

@@ -124,6 +124,13 @@ two keys the daemon would otherwise silently overrule: `TERM`, which it sets
 itself, and `CLAUDE_CONFIG_DIR`, which it reads its own copy of to find a
 finished run's transcript.
 
+From the daemon's own environment a session gets a named list: `PATH`, `HOME`,
+locale, proxies, the login session, the Claude and cloud sign-ins, and the common
+toolchains (DRY-147). The daemon's settings and anything else in its `.env` stay
+out, and the session's log names what did. `DRYDOCK_SESSION_ENV=KUBE_*,MY_VAR`
+passes more on. This stops accidents and is not a boundary: a session runs as the
+daemon's user and can read its files.
+
 Give it a password (`DRYDOCK_AUTH_PASSWORD`, or a hash from
 `scripts/hash-password.mts`) and it requires a sign-in: the shell shows a login
 view instead of the desk, and everything it does afterwards carries a token —
