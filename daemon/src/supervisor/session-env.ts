@@ -14,8 +14,9 @@
 import { INHERITED_SESSION_MARKERS } from "./markers.js";
 
 const NAMES = new Set([
-  // Who and where, and the shell.
-  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "HOSTNAME", "PWD", "SHLVL", "ZDOTDIR",
+  // Who, and the shell. Not its working-directory variable, which would be the
+  // daemon's and not the session's.
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "HOSTNAME", "ZDOTDIR",
   "TMPDIR", "TMP", "TEMP", "MANPATH", "INFOPATH",
   // Language and terminal. Not TERM_PROGRAM: it names the terminal the daemon
   // was started from, which is not the one the session is in.
