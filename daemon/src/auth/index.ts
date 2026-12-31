@@ -533,9 +533,10 @@ export class Auth {
     if (typeof password !== "string" || password.length < MIN_PASSWORD) {
       throw new BadRequest(`password must be at least ${MIN_PASSWORD} characters`);
     }
+    if (typeof current !== "string" || !current) throw new BadRequest("the current password is required");
     const user = await users.byId(id);
     if (!user) throw new BadRequest("that account no longer exists");
-    if (typeof current !== "string" || !(await verifyPassword(current, user.passwordHash))) {
+    if (!(await verifyPassword(current, user.passwordHash))) {
       throw new WrongPassword("the current password is wrong");
     }
     await users.setPassword(id, await hashPassword(password));

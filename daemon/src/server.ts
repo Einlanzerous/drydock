@@ -296,21 +296,32 @@ function gateFor(gates: Map<string, GuessGate>, account: string): GuessGate {
 
 /** For a refusal nothing slows down: a flood would choose the log's size. */
 const REFUSAL_LOG_EVERY_MS = 60 * 1000;
-/** Logs at most one line a minute, with how many it stands for as `count`. */
-function countedWarning(msg: string, count: string): (fields: Record<string, unknown>) => void {
-  let loggedAt = -Infinity;
-  let since = 0;
+/**
+ * Logs the first refusal in full, then once a minute how many more there were,
+ * for as long as they go on. Those lines name nobody: they can be of anybody.
+ */
+function countedWarning(msg: string): (fields: Record<string, unknown>) => void {
+  let more = 0;
+  let timer: NodeJS.Timeout | undefined;
+  const tick = (): void => {
+    timer = undefined;
+    if (!more) return;
+    log.warn(`${msg} (repeated)`, { more });
+    more = 0;
+    timer = setTimeout(tick, REFUSAL_LOG_EVERY_MS).unref();
+  };
   return (fields) => {
-    since += 1;
-    if (Date.now() - loggedAt < REFUSAL_LOG_EVERY_MS) return;
-    log.warn(msg, { ...fields, [count]: since });
-    loggedAt = Date.now();
-    since = 0;
+    if (timer) {
+      more += 1;
+      return;
+    }
+    log.warn(msg, fields);
+    timer = setTimeout(tick, REFUSAL_LOG_EVERY_MS).unref();
   };
 }
-const warnLoginBusy = countedWarning("login refused — too many at once", "turnedAway");
-const warnLoginEmpty = countedWarning("login refused — nothing to check", "refused");
-const warnChangeBusy = countedWarning("password change refused — too many at once", "turnedAway");
+const warnLoginBusy = countedWarning("login refused — too many at once");
+const warnLoginEmpty = countedWarning("login refused — nothing to check");
+const warnChangeBusy = countedWarning("password change refused — too many at once");
 
 /**
  * Consecutive failed sign-ins, and the delay they buy.
