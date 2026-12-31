@@ -68,7 +68,7 @@ test("DRYDOCK_SESSION_ENV passes on what it names", () => {
   assert.deepEqual(passed(names, extra), ["KUBE_A", "KUBE_B", "MINE"]);
   assert.deepEqual(passed(names, parse("*").extra), names);
   assert.deepEqual(parseSessionEnv(undefined, []), []);
-  for (const bad of ["DRYDOCK_AUTH_PASSWORD", "DRYDOCK_*", "A B", "*_TOKEN"]) {
+  for (const bad of ["DRYDOCK_*", "A B", "*_TOKEN", "DRYDOCK_AUTH_PASSWORD"]) {
     assert.equal(parse(bad).errors.length, 1, bad);
   }
   // A value put there by mistake must not be printed at boot.
