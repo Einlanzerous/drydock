@@ -102,6 +102,8 @@ async function start(): Promise<void> {
       DRYDOCK_AUTH_PASSWORD: "",
       DRYDOCK_AUTH_PASSWORD_HASH: "",
       STUB_REAL_CLAUDE: realBin,
+      // Not one a session gets by itself (DRY-147).
+      DRYDOCK_SESSION_ENV: "STUB_REAL_CLAUDE",
       PATH: `${VERIFY}/bin:${process.env.PATH}`,
       TMPDIR: `${VERIFY}/tmp`,
       DRYDOCK_PORT: String(PORT),

@@ -38,6 +38,7 @@ One group by hand, with a throwaway Postgres in `DRY106_DATABASE_URL`,
 |---|---|
 | every browser harness (`auth`, `sidebar`, `desk-*` and the others in `tsconfig.browser.json`) | needs a browser |
 | `parent-plan-prompt`; the second tier of the `STUB_ONLY` ones | needs a real `claude` |
+| `session-env` | written after the list; needs its line in `ci.mts` |
 | `spawn-env`, `spawn-replay`, `run-result`, `worktree-reap`, `tracker-deadline`, `timings` | need daemons or proxies started by hand |
 | `hook-origin`, `store-errors` | start or stop containers, and `hook-origin` binds the machine's own network addresses; neither has been tried on a runner |
 | `container` | builds a multi-gigabyte image, runs the real `claude` in it and downloads from the npm registry |
@@ -3786,3 +3787,15 @@ minutes. No daemon and no credentials.
 It shows its own discrimination: each flag is taken out of the argv in turn and
 its check has to fail. 56 passed with the change; there is no earlier code to
 run it against.
+
+## What a session gets of the daemon's environment (DRY-147)
+
+`session-env.mts` gives a daemon a marker value for every secret it accepts, and
+two it doesn't, mostly through a `.env`. A `claude` and a `shell` session then
+look for them in their own environment, and a third starts a daemon with nothing
+stripped. Run it when touching `daemon/src/supervisor/session-env.ts` or
+`ptyEnv`. Rig in the file's header: no browser, no database, no real `claude`,
+under a minute. Not in `ci.mts` yet; the list itself is unit-tested there
+(`daemon/test/session-env.test.ts`).
+
+9 passed with the change; 7 fail with `DAEMON_ROOT` at 5b3fb39.
