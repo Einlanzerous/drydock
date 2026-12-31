@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.0.1](https://github.com/Einlanzerous/drydock/compare/v3.0.0...v3.0.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **daemon:** keep the daemon's own secrets out of sessions (DRY-147) ([#146](https://github.com/Einlanzerous/drydock/issues/146)) ([6bca901](https://github.com/Einlanzerous/drydock/commit/6bca90148ed411edbe392e262fb014f8d55c308c))
+* **daemon:** limit guesses at the current password, and log empty sign-ins sparingly (DRY-148) ([#145](https://github.com/Einlanzerous/drydock/issues/145)) ([41ed867](https://github.com/Einlanzerous/drydock/commit/41ed867a123e66892ebc34e790509f77501d77b0))
+* make access-token.mts read the daemon's .env (DRY-144) ([#140](https://github.com/Einlanzerous/drydock/issues/140)) ([9f3a4d3](https://github.com/Einlanzerous/drydock/commit/9f3a4d3ba988ca0d494dc913a573c05510ed943f))
+
 ## [3.0.0](https://github.com/Einlanzerous/drydock/compare/v2.1.0...v3.0.0) (2026-12-30)
 
 
