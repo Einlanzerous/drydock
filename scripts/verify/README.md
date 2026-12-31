@@ -818,7 +818,7 @@ Postgres retains it. Throwaway container, throwaway everything:
 bunx playwright install chromium             # once per machine; see "Running these"
 
 docker run -d --name dry62-db -e POSTGRES_PASSWORD=dry62pw -e POSTGRES_USER=drydock \
-  -e POSTGRES_DB=drydock -p 127.0.0.1:55462:5432 postgres:16-alpine
+  -e POSTGRES_DB=drydock -p 127.0.0.1:55462:5432 --tmpfs /var/lib/postgresql/data postgres:16-alpine
 
 (cd daemon && CLAUDE_CONFIG_DIR=/tmp/dry62-claude DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5392 DRYDOCK_PORT=4392 \
    DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d62 DRYDOCK_TRACKER=fixture \
@@ -874,7 +874,7 @@ bunx playwright install chromium             # once per machine; see "Running th
 
 # then again on the database tier — same shell, same harness
 docker run -d --name dry60-db -e POSTGRES_PASSWORD=dry60pw -e POSTGRES_USER=drydock \
-  -e POSTGRES_DB=drydock -p 127.0.0.1:55460:5432 postgres:16-alpine
+  -e POSTGRES_DB=drydock -p 127.0.0.1:55460:5432 --tmpfs /var/lib/postgresql/data postgres:16-alpine
 # (restart the daemon on :4360 with DRYDOCK_DATABASE_URL instead of the state file)
 ```
 
@@ -946,7 +946,7 @@ export DRYDOCK_TEST_PASSWORD_B=something-else-8-plus
 # every scanner has to be told to ignore, forever, for no benefit.
 export PGPASS=$(openssl rand -hex 12)
 docker run -d --name dry27-db -e POSTGRES_PASSWORD="$PGPASS" -e POSTGRES_USER=drydock \
-  -e POSTGRES_DB=drydock -p 127.0.0.1:55441:5432 postgres:16-alpine
+  -e POSTGRES_DB=drydock -p 127.0.0.1:55441:5432 --tmpfs /var/lib/postgresql/data postgres:16-alpine
 
 # off — what a fresh clone runs
 (cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5392 DRYDOCK_PORT=4392 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
@@ -1034,7 +1034,7 @@ for p in $(pgrep -f "src/index.ts"); do
   esac
 done
 rm -rf /tmp/dry27s-off /tmp/dry27s-single /tmp/dry27s-multi
-docker rm -f dry27-db
+docker rm -fv dry27-db
 ```
 
 ## The permission gate's action row (DRY-78)
@@ -2309,7 +2309,7 @@ printf '#!/bin/sh\nexec node --import %s/node_modules/tsx/dist/loader.mjs %s/scr
 # database tier only — a FRESH container whenever you want a schema that has never
 # seen migration 004:
 docker run -d --name dry101-db -e POSTGRES_PASSWORD=dry101pw -e POSTGRES_USER=drydock \
-  -e POSTGRES_DB=drydock -p 127.0.0.1:55101:5432 postgres:16-alpine
+  -e POSTGRES_DB=drydock -p 127.0.0.1:55101:5432 --tmpfs /var/lib/postgresql/data postgres:16-alpine
 
 (cd daemon && PATH="/tmp/dry101-bin:$PATH" \
    DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5401 DRYDOCK_PORT=4401 DRYDOCK_HOST=127.0.0.1 DRYDOCK_SESSIONS_DIR=/tmp/d101 \
@@ -2584,7 +2584,7 @@ export DRYDOCK_TEST_PASSWORD=$(openssl rand -hex 12)
 export DRYDOCK_TEST_PASSWORD_B=$(openssl rand -hex 12)   # unset to skip multi-user
 export PGPASS=$(openssl rand -hex 12)
 docker run -d --name dry108-db -e POSTGRES_PASSWORD="$PGPASS" -e POSTGRES_USER=drydock \
-  -e POSTGRES_DB=drydock -p 127.0.0.1:4415:5432 postgres:16-alpine
+  -e POSTGRES_DB=drydock -p 127.0.0.1:4415:5432 --tmpfs /var/lib/postgresql/data postgres:16-alpine
 
 # Teardown needs these three (verify skill): they are in every supervisor's argv.
 export VERIFY=$(mktemp -d /tmp/drydock-verify.XXXXXX)
@@ -2668,7 +2668,7 @@ second daemon in front of it:
 
 ```sh
 docker run -d --name dry58-pg -e POSTGRES_PASSWORD=dry58 -e POSTGRES_DB=drydock \
-  -p 127.0.0.1:5455:5432 postgres:16
+  -p 127.0.0.1:5455:5432 --tmpfs /var/lib/postgresql/data postgres:16
 (cd daemon && node --import tsx ../scripts/verify/proxy-tcp.mts &)   # :5456 → :5455, control :5457
 
 (cd daemon && DRYDOCK_ALLOWED_ORIGINS=http://127.0.0.1:5370 DRYDOCK_PORT=4372 DRYDOCK_HOST=127.0.0.1 DRYDOCK_TRACKER=fixture \
@@ -2999,7 +2999,7 @@ the hook bodies itself, so no real CLI runs.
 
 ```sh
 docker run -d --rm --name dry110-pg -e POSTGRES_PASSWORD=dry110 \
-  -p 127.0.0.1:55420:5432 postgres:17-alpine
+  -p 127.0.0.1:55420:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine
 mkdir /tmp/d110-base && git archive 43832de daemon | tar -x -C /tmp/d110-base
 ln -s "$PWD/node_modules" /tmp/d110-base/node_modules
 ln -s "$PWD/daemon/node_modules" /tmp/d110-base/daemon/node_modules
@@ -3202,7 +3202,7 @@ so a new route is covered without editing it. Side by side, about 20 seconds:
 
 ```sh
 docker run -d --rm --name dry106-pg -e POSTGRES_PASSWORD=dry106 \
-  -p 127.0.0.1:55416:5432 postgres:17-alpine      # throwaway: it creates databases
+  -p 127.0.0.1:55416:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine      # throwaway: it creates databases
 export DRY106_DATABASE_URL=postgres://postgres:dry106@127.0.0.1:55416/postgres
 port=4422
 for only in script off single off-pg single-pg multi-pg; do
@@ -3660,7 +3660,7 @@ The code under test signals processes, so run it in a container. The accounts an
 Postgres sections need a throwaway database, and SKIP without one:
 
 ```sh
-docker run -d --rm --name dry139-pg -e POSTGRES_PASSWORD=dry139 postgres:16-alpine
+docker run -d --rm --name dry139-pg -e POSTGRES_PASSWORD=dry139 --tmpfs /var/lib/postgresql/data postgres:16-alpine
 root=$(git rev-parse --show-toplevel)
 node=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
 docker run --rm --init --network container:dry139-pg --user "$(id -u):$(id -g)" \
@@ -3668,7 +3668,7 @@ docker run --rm --init --network container:dry139-pg --user "$(id -u):$(id -g)" 
   -e PATH="${node}/bin:/usr/bin:/bin" -e HOME=/tmp \
   -e DRY106_DATABASE_URL=postgres://postgres:dry139@127.0.0.1:5432/postgres \
   --entrypoint node node:22 --import tsx ../scripts/verify/ticket-runs.mts
-docker rm -f dry139-pg
+docker rm -fv dry139-pg
 ```
 
 **302 passed**, with the database.

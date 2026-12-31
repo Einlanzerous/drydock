@@ -11,7 +11,7 @@
 // Ports 4440-4448; PORT moves the base. The sign-in `multi` run needs a
 // THROWAWAY Postgres in DRY145_DATABASE_URL (or DRY106_DATABASE_URL):
 //   docker run -d --rm --name pg145 -e POSTGRES_HOST_AUTH_METHOD=trust \
-//     -p 127.0.0.1:4459:5432 postgres:17-alpine
+//     -p 127.0.0.1:4459:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine
 //
 // A daemon on loopback alone does not trust the machine's own names, so half the
 // cases need one that is bound elsewhere. It is bound to ONE address, a Docker
