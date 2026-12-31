@@ -42,8 +42,14 @@ about to Ctrl-C. Step 0 above sets a unique `DRYDOCK_SESSIONS_DIR` for yours.
 
 ### When you are a Drydock-spawned agent: strip the inherited env
 
-"Real env wins" bites here. The session inherits the daemon that started it, so
-a "throwaway" started from inside one runs with the **prod**
+Since DRY-147 a session no longer gets its daemon's settings, only
+`DRYDOCK_DAEMON_URL`, `DRYDOCK_SESSION_ID` and `DRYDOCK_SESSION_KEY`. A session
+keeps the environment it started with, though, so one from an older daemon still
+has them all; `env | grep -o '^DRYDOCK_[A-Z_0-9]*'` prints the names and tells you
+which you are in. The sweep below is harmless either way, so just run it.
+
+In an older session "real env wins" bites: a "throwaway" started from inside one
+runs with the **prod**
 `DRYDOCK_DATABASE_URL`, `DRYDOCK_AUTH_PASSWORD` and tracker token, and a fresh
 worktree having no `.env` says nothing about it. The tell is `/healthz`
 answering `store.kind: "postgres"` when you passed a state file, or an anonymous

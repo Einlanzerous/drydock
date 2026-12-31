@@ -3,8 +3,9 @@
 A daemon started from inside a `claude` session inherits that session's
 `CLAUDE_CODE_*` markers, and they used to reach every PTY it spawned down three
 hops of plain inheritance. `supervisor/main.ts` deletes them when it builds the
-PTY env (`INHERITED_SESSION_MARKERS`); everything else, `ANTHROPIC_*` and
-`CLAUDE_CONFIG_DIR` included, is host config and passes through.
+PTY env (`INHERITED_SESSION_MARKERS`); the rest of `CLAUDE_*` and `ANTHROPIC_*`,
+`CLAUDE_CONFIG_DIR` included, is host config and passes through. (Since DRY-147
+other variables pass only if they are on a list: `dry-147-session-env.md`.)
 
 1. **The bug cannot reproduce from a bare terminal**, which is where anyone
    would naturally test it — there is nothing to inherit, so the leaking build
