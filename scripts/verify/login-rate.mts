@@ -1,5 +1,7 @@
 // DRY-130: wrong passwords sent side by side are checked at a bounded rate, and
-// the right one still gets in while that goes on.
+// the right one still gets in while that goes on. DRY-148: so are wrong current
+// passwords sent to the password change route, and empty sign-ins, which are no
+// guess, neither fill the log nor count as one.
 //
 // The guesses that were CHECKED are counted from the daemon's own log, not from
 // the answers: a sender who hangs up early gets no answer and has still had a
@@ -18,7 +20,7 @@
 //     -p 127.0.0.1:4449:5432 postgres:16-alpine
 //   DRY130_DATABASE_URL=postgres://postgres:dry130@127.0.0.1:4449/postgres
 // Each run makes databases of its own there and drops them.
-// TIERS=single runs the first half alone. About three minutes for both.
+// TIERS=single runs the first half alone. About four minutes for both.
 //
 // The turn interval is turned down to 200ms. DEFAULTS=1 runs what ships.
 //
@@ -361,12 +363,100 @@ async function scenarios(d: Daemon, tier: "single" | "multi"): Promise<void> {
 
   console.log("\n a known browser is bounded too");
   const known = await counted(d, 6000, () => [flood(port, { device })]);
-  check(`no more than ${limit(6000)} checked with its own token`, known.checked <= limit(6000), `${known.checked}`);
+  check(`no more than ${limit(known.ran)} checked with its own token`, known.checked <= limit(known.ran), `${known.checked}`);
   const forged = device ? `${device.slice(0, -4)}AAAA` : "forged";
   const both = await counted(d, 6000, () => [flood(port, { senders: 50 }), flood(port, { senders: 50, device: forged })]);
-  check("a forged token buys no second queue", both.checked <= limit(6000), `${both.checked}`);
+  check("a forged token buys no second queue", both.checked <= limit(both.ran), `${both.checked}`);
 
+  await empties(d, tier);
   if (tier === "multi") await accounts(d, session);
+}
+
+/** Nothing to check, so: no place in the queue, no failure counted, few lines. */
+async function empties(d: Daemon, tier: "single" | "multi"): Promise<void> {
+  console.log("\n a flood of empty sign-ins");
+  await sleep(BURST * INTERVAL_MS + 500);
+  // A right password puts the failure count back to nothing.
+  await login(d.port, "owner", PASSWORD);
+  const lines = (): number => d.log().split("login refused").length - 1;
+  const before = lines();
+  const bodies = [{ name: "owner", password: "" }, { name: "owner" }, ...(tier === "multi" ? [{ name: " ", password: "x" }] : [])];
+  const answers: number[] = [];
+  const end = Date.now() + 3000;
+  await Promise.all(
+    Array.from({ length: SENDERS }, async (_, i) => {
+      while (Date.now() < end) {
+        const body = bodies[i % bodies.length];
+        answers.push((await request(d.port, "POST", "/api/auth/login", { body, from: FLOOD_FROM })).status);
+      }
+    }),
+  );
+  const odd = answers.filter((s) => s !== 400);
+  check("each is a 400", answers.length > SENDERS && odd.length === 0, `${answers.length} sent, ${odd.length} answered otherwise`);
+  // Past the longest answer delay, which comes before the line.
+  await sleep(2500);
+  const written = lines() - before;
+  check("they write at most two log lines", written <= 2, `${written}`);
+  await login(d.port, "owner", "one-real-mistake");
+  await sleep(500);
+  const failed = [...d.log().matchAll(/consecutiveFailures=(\d+)/g)].pop()?.[1];
+  check("the next wrong password is the first failure", failed === "1", `consecutiveFailures=${failed}`);
+}
+
+/** Guesses at the current password, on the route that changes it. */
+async function changes(d: Daemon, name: string, id: string, start: string): Promise<void> {
+  const url = `/api/users/${id}/password`;
+  const change = (token: string, current: string, password: string, from: string, signal?: AbortSignal): Promise<Answer> =>
+    request(d.port, "PUT", url, { token, from, signal, body: { current, password } });
+  let password = start;
+  const signIn = async (): Promise<string> => (await login(d.port, name, password)).json.token;
+
+  /** Every answer is waited for: it is what says a password was looked at. */
+  const attack = async (ms: number, token: string, during?: () => Promise<void>): Promise<{ checked: number; ran: number }> => {
+    await sleep(BURST * INTERVAL_MS + 500);
+    const gone = new AbortController();
+    const t0 = performance.now();
+    let checked = 0;
+    const loops = Array.from({ length: SENDERS }, async (_, i) => {
+      while (!gone.signal.aborted) {
+        const answer = await change(token, `wrong-${i}`, `${start}-stolen`, FLOOD_FROM, gone.signal);
+        if (answer.json.error === "the current password is wrong") checked++;
+        await sleep(10);
+      }
+    });
+    const end = sleep(ms);
+    await during?.();
+    await end;
+    gone.abort();
+    await Promise.all(loops);
+    return { checked, ran: performance.now() - t0 };
+  };
+
+  console.log("\n wrong current passwords on the password change route");
+  const stolen = await signIn();
+  const alone = await attack(6000, stolen);
+  check(`no more than ${limit(alone.ran)} checked in ${(alone.ran / 1000).toFixed(1)}s`, alone.checked <= limit(alone.ran), `${alone.checked}`);
+  check("and they were still being served", alone.checked >= alone.ran / INTERVAL_MS / 2, `${alone.checked}`);
+  const short = await Promise.all(Array.from({ length: 3 }, () => change(stolen, "x", "short", HERE)));
+  check("a new password that is too short is a 400, not a guess", short.every((a) => a.status === 400 && /at least/.test(a.json.error)));
+
+  for (const [who, from, fresh] of [
+    ["from another address, on the same sign-in", HERE, false],
+    ["from the flood's address, signed in again", FLOOD_FROM, true],
+  ] as const) {
+    const token = await signIn();
+    const mine = fresh ? await signIn() : token;
+    const next = `${start}-${from}`;
+    let got: Answer | undefined;
+    // Two sign-ins in the same millisecond get the same token.
+    if (fresh && mine === token) throw new Error("rig not usable: the second sign-in got the first one's token");
+    await attack(3000, token, async () => {
+      await sleep(1500);
+      got = await change(mine, password, next, from);
+    });
+    check(`the right one is taken meanwhile, ${who}`, got?.status === 200 && got.ms <= OTHER_ADDRESS_MS, `HTTP ${got?.status} in ${got?.ms.toFixed(0)}ms`);
+    if (got?.status === 200) password = next;
+  }
 }
 
 /** A token is good for its own account, and only until that password changes. */
@@ -378,7 +468,7 @@ async function accounts(d: Daemon, session: string): Promise<void> {
   const theirs: string | undefined = signed.json.device;
   check("they can sign in", signed.status === 200, `HTTP ${signed.status}`);
   const atOwner = await counted(d, 6000, () => [flood(port, { senders: 50 }), flood(port, { senders: 50, device: theirs })]);
-  check("their token buys no second queue at the owner's password", atOwner.checked <= limit(6000), `${atOwner.checked}`);
+  check("their token buys no second queue at the owner's password", atOwner.checked <= limit(atOwner.ran), `${atOwner.checked}`);
   let inMs: Answer | undefined;
   await counted(d, 4000, () => [flood(port)], async () => {
     await sleep(1500);
@@ -386,13 +476,14 @@ async function accounts(d: Daemon, session: string): Promise<void> {
   });
   check("their own browser gets them in past a flood at their address", inMs?.status === 200 && inMs.ms <= KNOWN_BROWSER_MS, `HTTP ${inMs?.status} in ${inMs?.ms.toFixed(0)}ms`);
 
-  const changed = `${OTHER_PASSWORD}-2`;
   const put = await request(port, "PUT", `/api/users/${signed.json.user?.id}/password`, {
     token: signed.json.token,
-    body: { current: OTHER_PASSWORD, password: changed },
+    body: { current: OTHER_PASSWORD, password: `${OTHER_PASSWORD}-2` },
   });
   const stale = await counted(d, 6000, () => [flood(port, { senders: 50, name: "colleague" }), flood(port, { senders: 50, name: "colleague", device: theirs })]);
-  check("after a password change the old token buys nothing", put.status === 200 && stale.checked <= limit(6000), `HTTP ${put.status}, ${stale.checked} checked`);
+  check("after a password change the old token buys nothing", put.status === 200 && stale.checked <= limit(stale.ran), `HTTP ${put.status}, ${stale.checked} checked`);
+
+  await changes(d, "colleague", signed.json.user?.id, `${OTHER_PASSWORD}-2`);
 }
 
 /** A database that can be taken away without touching the database. */
@@ -462,7 +553,7 @@ async function rotation(): Promise<void> {
   await before.stop();
   const after = await start(PORT + 1, { DRYDOCK_AUTH_PASSWORD: OTHER_PASSWORD }, keep);
   const both = await counted(after, 6000, () => [flood(after.port, { senders: 50 }), flood(after.port, { senders: 50, device: old })]);
-  check("the old device token buys nothing", typeof old === "string" && both.checked <= limit(6000), `${both.checked} checked`);
+  check("the old device token buys nothing", typeof old === "string" && both.checked <= limit(both.ran), `${both.checked} checked`);
   await after.stop();
 }
 

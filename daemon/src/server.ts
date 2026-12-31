@@ -33,8 +33,9 @@ import {
 import { WorktreeReaper } from "./worktree-reaper.js";
 import type { ClientMessage, EventMessage, SessionVisibility } from "./protocol.js";
 import { AccessTokens } from "./auth/access-tokens.js";
+import { bearerFrom } from "./auth/tokens.js";
 import { GuessGate, laneOf } from "./auth/guess-gate.js";
-import { Auth, BadRequest, NotSupported, type Identity } from "./auth/index.js";
+import { Auth, BadRequest, NotSupported, WrongPassword, type Identity } from "./auth/index.js";
 import { Readers } from "./reader.js";
 import { TicketRuns } from "./ticket-runs.js";
 import { thisMachine } from "./local-peer.js";
@@ -282,10 +283,34 @@ const loginGateOptions = {
 const strangers = new GuessGate(loginGateOptions);
 /** One per account that has presented a device token, so bounded by accounts. */
 const knownDevices = new Map<string, GuessGate>();
-/** At most one "turned away" line a minute: a flood would choose the log's size. */
-const LOGIN_BUSY_LOG_EVERY_MS = 60 * 1000;
-let loginBusyLoggedAt = -Infinity;
-let loginsTurnedAway = 0;
+/**
+ * One per account whose own password is being changed (DRY-148). Apart from the
+ * sign-in gates, so that a flood here can't slow a sign-in.
+ */
+const passwordChanges = new Map<string, GuessGate>();
+function gateFor(gates: Map<string, GuessGate>, account: string): GuessGate {
+  const gate = gates.get(account) ?? new GuessGate(loginGateOptions);
+  gates.set(account, gate);
+  return gate;
+}
+
+/** For a refusal nothing slows down: a flood would choose the log's size. */
+const REFUSAL_LOG_EVERY_MS = 60 * 1000;
+/** Logs at most one line a minute, with how many it stands for as `count`. */
+function countedWarning(msg: string, count: string): (fields: Record<string, unknown>) => void {
+  let loggedAt = -Infinity;
+  let since = 0;
+  return (fields) => {
+    since += 1;
+    if (Date.now() - loggedAt < REFUSAL_LOG_EVERY_MS) return;
+    log.warn(msg, { ...fields, [count]: since });
+    loggedAt = Date.now();
+    since = 0;
+  };
+}
+const warnLoginBusy = countedWarning("login refused — too many at once", "turnedAway");
+const warnLoginEmpty = countedWarning("login refused — nothing to check", "refused");
+const warnChangeBusy = countedWarning("password change refused — too many at once", "turnedAway");
 
 /**
  * Consecutive failed sign-ins, and the delay they buy.
@@ -304,6 +329,14 @@ const FAILED_LOGIN_DELAY_CAP_MS = 1_500;
 let failedLogins = 0;
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** Fires when the caller goes away before being answered. */
+function hungUp(res: http.ServerResponse): AbortSignal {
+  const gone = new AbortController();
+  if (res.destroyed) gone.abort();
+  res.once("close", () => gone.abort());
+  return gone.signal;
+}
 
 /**
  * Learn what a hook payload can tell us about a session (DRY-56).
@@ -739,29 +772,20 @@ const server = http.createServer(async (req, res) => {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return send(res, 400, { error: "body must be a JSON object" });
       }
+      // Not a guess, so it neither waits nor counts as a failed sign-in (DRY-148).
+      const problem = auth.loginProblem(body.name, body.password);
+      if (problem) {
+        warnLoginEmpty({ from: req.socket.remoteAddress, reason: problem });
+        return send(res, 400, { error: problem });
+      }
       // Waits for a turn before the password is looked at (DRY-130): scrypt is
       // ~16 MiB and ~50ms a go, and each check is a guess. A caller who hangs
       // up while waiting is dropped from the queue.
       const account = await auth.deviceAccount(body.device, body.name);
-      let gate = strangers;
-      if (account) {
-        gate = knownDevices.get(account) ?? new GuessGate(loginGateOptions);
-        knownDevices.set(account, gate);
-      }
-      const gone = new AbortController();
-      if (res.destroyed) gone.abort();
-      res.once("close", () => gone.abort());
-      const turn = await gate.enter(account ?? laneOf(req.socket.remoteAddress), gone.signal);
+      const gate = account ? gateFor(knownDevices, account) : strangers;
+      const turn = await gate.enter(account ?? laneOf(req.socket.remoteAddress), hungUp(res));
       if (!turn) {
-        loginsTurnedAway += 1;
-        if (Date.now() - loginBusyLoggedAt >= LOGIN_BUSY_LOG_EVERY_MS) {
-          log.warn("login refused — too many at once", {
-            from: req.socket.remoteAddress,
-            turnedAway: loginsTurnedAway,
-          });
-          loginBusyLoggedAt = Date.now();
-          loginsTurnedAway = 0;
-        }
+        warnLoginBusy({ from: req.socket.remoteAddress });
         return send(res, 429, { error: "too many sign-ins at once — try again in a moment" });
       }
       const outcome = await auth.login(body.name, body.password);
@@ -882,11 +906,30 @@ const server = http.createServer(async (req, res) => {
         if (!body || typeof body !== "object" || Array.isArray(body)) {
           return send(res, 400, { error: "body must be a JSON object" });
         }
+        // The current password is a guess like any other, so it needs a turn
+        // (DRY-148). Queued by sign-in and address: whoever is guessing with a
+        // stolen session then can't hold up the owner, unless the owner is on
+        // that same session at that same address.
+        const session = crypto.createHash("sha256").update(bearerFrom(req.headers.authorization) ?? "").digest("hex");
+        const lane = `${session} ${laneOf(req.socket.remoteAddress)}`;
+        const turn = await gateFor(passwordChanges, me().id).enter(lane, hungUp(res));
+        if (!turn) {
+          warnChangeBusy({ from: req.socket.remoteAddress, user: me().name });
+          return send(res, 429, { error: "too many password changes at once — try again in a moment" });
+        }
         // Own account only, current password required — see Auth.setPassword.
         // Both rules live there rather than here so there is one place to read
         // for "can this become account takeover", instead of a route that
         // enforces half of it and a method that trusts the route.
-        await auth.setPassword(id, body.current, body.password, me());
+        try {
+          await auth.setPassword(id, body.current, body.password, me());
+        } catch (err) {
+          if (!(err instanceof WrongPassword)) turn.refund();
+          // One line per turn, so this one is bounded already.
+          else log.warn("password change refused", { user: me().name, reason: err.message });
+          throw err;
+        }
+        turn.refund();
         // The caller has just invalidated their own token — the epoch moved.
         // Say so in the response rather than letting the next poll 401 out of
         // nowhere.
