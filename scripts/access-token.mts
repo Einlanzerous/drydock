@@ -9,8 +9,9 @@
 //   node --import tsx scripts/access-token.mts revoke switchyard --audience read
 //
 // RUN IT FROM THE CHECKOUT THE DAEMON RUNS FROM. The file is per port, and the
-// port comes from that checkout's `.env`; every command prints the path it used
-// to stderr. No restart is needed: the daemon re-reads the file.
+// port comes from that checkout's `.env`, unless DRYDOCK_PORT is set here; every
+// command prints the path it used to stderr. No restart is needed: the daemon
+// re-reads the file.
 //
 // A token can be printed once and never again, since only its hash is kept.
 import { parseArgs } from "node:util";
@@ -25,10 +26,12 @@ import {
   type Audience,
 } from "../daemon/src/auth/access-token-file.js";
 
-// Loading the config announces the `.env` it found, on stdout. `issue` is made
-// to be piped, so its stdout must hold the token and nothing else. Hence also
-// the late import.
+// The daemon's own `.env` loader, before the config reads anything (DRY-144):
+// without it this wrote to the default port's file. It announces the file it
+// found on stdout, and `issue` is made to be piped, so its stdout must hold the
+// token and nothing else. Hence the late imports.
 console.log = console.error;
+await import("../daemon/src/env.js");
 const { CONFIG } = await import("../daemon/src/config.js");
 const { expandHome } = await import("../daemon/src/repos.js");
 
