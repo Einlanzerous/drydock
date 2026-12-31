@@ -28,7 +28,7 @@ import * as net from "node:net";
 import * as path from "node:path";
 import * as pty from "node-pty";
 import { CONFIG } from "../config.js";
-import { INHERITED_SESSION_MARKERS } from "./markers.js";
+import { sessionEnv } from "./session-env.js";
 import {
   FrameReader,
   Frame,
@@ -79,52 +79,44 @@ const scrollbackPath = path.join(dir, `${meta.id}${SUFFIX.scrollback}`);
 
 // --- the PTY ---------------------------------------------------------------
 
-// The DRY-59 marker strip. The list itself lives in markers.ts, because the
-// spawn route has to refuse the same keys rather than accept them and let
-// this delete them unannounced (DRY-66).
-
 /**
- * The daemon's environment, inherited the ordinary way, minus the DRY-59
- * markers, plus the handful of variables the daemon adds — including whatever
- * the spawn's caller passed as `env` (DRY-66), which `meta.env` carries.
+ * What a session needs of the daemon's environment (session-env.ts, DRY-147),
+ * plus the handful of variables the daemon adds, including whatever the spawn's
+ * caller passed as `env` (DRY-66), which `meta.env` carries.
  *
- * ORDER IS THE SAFETY PROPERTY, and it is this way round on purpose. The strip
- * runs LAST, over the merged result, so it wins over anything a caller sent;
- * and `added` is applied over `process.env` but is itself built with the
- * daemon's own four keys spread last (session.ts), so a caller cannot reassign
- * `DRYDOCK_SESSION_KEY` and answer its own permission gates.
+ * `added` is built with the daemon's own four keys spread last (session.ts), so
+ * a caller cannot reassign `DRYDOCK_SESSION_KEY` and answer its own permission
+ * gates. The DRY-59 markers come out after everything else is merged.
  *
- * `meta.env` carries ONLY those additions — a snapshot of process.env in the
+ * `meta.env` carries ONLY those additions: a snapshot of process.env in the
  * index file would mean writing the host's tracker credentials to disk next to
- * a socket, to gain nothing. It is also why the strip has to happen HERE and
- * cannot be expressed as a `meta.env` entry: that map overlays keys onto
- * process.env and has no way to remove one.
+ * a socket. It is also why the filtering has to happen HERE: that map overlays
+ * keys onto process.env and has no way to leave one out.
  */
 function ptyEnv(): Record<string, string> {
   // The typeof check, not `?? {}`. Nothing validates this field: the daemon's
   // own reader checks `protocol` and `id` and passes the rest through
   // (sessions-dir.ts), and the parse above only checks `protocol` — so a
-  // hand-edited or half-written `"env": ""` reaches here. Spreading a string is
-  // harmless (`{..."" }` is `{}`), which is why the old one-liner could not
-  // fail, but `in` throws on any non-object. This runs at module top level,
-  // before the socket binds and before the uncaughtException handler at the
-  // bottom of this file exists, so that throw is a session that never starts.
+  // hand-edited or half-written `"env": ""` reaches here, and `in` throws on any
+  // non-object. This runs at module top level, before the socket binds and
+  // before the uncaughtException handler at the bottom of this file exists, so
+  // that throw is a session that never starts.
   const added: Record<string, string> =
     meta.env && typeof meta.env === "object" ? meta.env : {};
-  const env = { ...(process.env as Record<string, string>), ...added };
-  const stripped: string[] = [];
-  for (const key of INHERITED_SESSION_MARKERS) {
-    if (!(key in env)) continue;
-    delete env[key];
-    stripped.push(key);
-  }
-  // Logged because the symptom this prevents is invisible from inside the
-  // session — an agent whose transcript was never written looks completely
-  // normal until somebody tries to resume it a day later.
+  const { env, stripped, withheld } = sessionEnv(process.env, added, CONFIG.sessionEnv);
+  // Both logged because neither can be seen from inside the session: an agent
+  // whose transcript was never written looks completely normal until somebody
+  // tries to resume it a day later, and a missing variable is just missing.
   if (stripped.length) {
     emit("INFO", "stripped inherited claude session markers from the PTY env", {
       id: meta.id,
       vars: stripped.join(","),
+    });
+  }
+  if (withheld.length) {
+    emit("INFO", "kept daemon variables out of the session (DRYDOCK_SESSION_ENV passes others on)", {
+      id: meta.id,
+      vars: withheld.join(","),
     });
   }
   return env;
