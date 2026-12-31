@@ -57,8 +57,13 @@ the internet has to get past first).
 
 ## Also
 
-- Guesses at your own current password through `PUT /api/users/:id/password` are
-  not gated: it needs a signed-in session already.
+- Guesses at your own current password through `PUT /api/users/:id/password` have
+  the same limit, at a gate per account (DRY-148). It needs a signed-in session,
+  so this is about a stolen one. Requests queue by session and address together:
+  the owner gets in from another address or after signing in again, but not on the
+  thief's own session at the thief's own address.
+- A sign-in with no password (or, with accounts, no name) is answered before it
+  queues, counts as no failure, and is logged at most once a minute (DRY-148).
 - The "too many at once" line is logged at most once a minute. A flood used to
   write one per request and rotate everything else out of the log.
 - Gates live in memory. A restart starts them full.

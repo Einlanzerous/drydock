@@ -3744,17 +3744,20 @@ session's directory and time the terminal's data frames.
 ## login-rate.mts (DRY-130)
 
 Wrong passwords side by side are checked at a bounded rate, and the right one
-still gets in meanwhile. Run it when touching `daemon/src/auth/guess-gate.ts` or
-the login route. Rig in the file's header: two daemons it starts itself and a
-throwaway Postgres, about three minutes. `DEFAULTS=1` runs the shipped numbers.
+still gets in meanwhile. Run it when touching `daemon/src/auth/guess-gate.ts`,
+the login route or the password change route. Rig in the file's header: two daemons it starts itself and a
+throwaway Postgres, about four minutes. `DEFAULTS=1` runs the shipped numbers.
 
-| 40 checks | passed | checked in 30s (one password / accounts) |
+| DRY-130's 40 checks | passed | checked in 30s (one password / accounts) |
 |---|---|---|
 | with the change | 40 | 153 / 154 at a 200ms interval; 33 / 33 as shipped |
 | `DAEMON_ROOT` at 6e2d489 | 12 | 2428 / 1047, limit 156 |
 
 The unpatched daemon fails 25 and skips the three checks that need the gate's
 own file (it reports one in their place).
+
+DRY-148 added 11: wrong current passwords on the password change route, and a
+flood of empty sign-ins. 51 pass with it; at 9f3a4d3 seven of the 11 fail.
 
 ## browser-origin.mts and browser-origin-ui.mts (DRY-145)
 

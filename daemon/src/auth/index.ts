@@ -249,6 +249,19 @@ export class Auth {
   }
 
   /**
+   * Why a sign-in can't be checked at all, or undefined if it can. Asked before
+   * it waits for a turn: with nothing to check it is not a guess (DRY-148).
+   */
+  loginProblem(name: unknown, password: unknown): string | undefined {
+    if (!this.enabled) return "this Drydock has no accounts — auth is off";
+    if (typeof password !== "string" || !password) return "password is required";
+    // Only with several accounts. With one, a blank name means that account; here
+    // "whoever the host configured" would be a guess at which of them you meant.
+    if (this.mode === "multi" && !(typeof name === "string" && name.trim())) return "name is required";
+    return undefined;
+  }
+
+  /**
    * Exchange a name and password for a token.
    *
    * The failure message is the same for an unknown name and a wrong password,
@@ -257,12 +270,9 @@ export class Auth {
    * name to anyone who can reach the port.
    */
   async login(name: unknown, password: unknown): Promise<LoginOutcome> {
-    if (!this.enabled) {
-      return { ok: false, status: 400, error: "this Drydock has no accounts — auth is off" };
-    }
-    if (typeof password !== "string" || !password) {
-      return { ok: false, status: 400, error: "password is required" };
-    }
+    const problem = this.loginProblem(name, password);
+    // The typeof again only so that the compiler knows it too.
+    if (problem || typeof password !== "string") return { ok: false, status: 400, error: problem };
     const given = typeof name === "string" ? name.trim() : "";
     const wrong: LoginOutcome = { ok: false, status: 401, error: "wrong name or password" };
 
@@ -300,10 +310,6 @@ export class Auth {
       // dereferences undefined would answer 500 to a configuration problem.
       return { ok: false, status: 503, error: "this Drydock cannot keep accounts" };
     }
-    // No defaulting here, unlike the single-account branch above: with several
-    // accounts, "whoever the host configured" is not a sensible reading of a
-    // blank field — it is a guess at which of them you meant.
-    if (!given) return { ok: false, status: 400, error: "name is required" };
     try {
       await this.bootstrap();
       const user = await users.byName(given);
@@ -527,10 +533,11 @@ export class Auth {
     if (typeof password !== "string" || password.length < MIN_PASSWORD) {
       throw new BadRequest(`password must be at least ${MIN_PASSWORD} characters`);
     }
+    if (typeof current !== "string" || !current) throw new BadRequest("the current password is required");
     const user = await users.byId(id);
     if (!user) throw new BadRequest("that account no longer exists");
-    if (typeof current !== "string" || !(await verifyPassword(current, user.passwordHash))) {
-      throw new BadRequest("the current password is wrong");
+    if (!(await verifyPassword(current, user.passwordHash))) {
+      throw new WrongPassword("the current password is wrong");
     }
     await users.setPassword(id, await hashPassword(password));
     this.forget(id);
@@ -598,6 +605,8 @@ export class Auth {
 
 /** 400: the request is wrong. Thrown by the account routes, caught in server.ts. */
 export class BadRequest extends Error {}
+/** A 400 that was also a guess at a password, and so costs a turn (DRY-148). */
+export class WrongPassword extends BadRequest {}
 /** 501: this tier can't do that at all — the file store's answer to accounts. */
 export class NotSupported extends Error {}
 
