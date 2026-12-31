@@ -66,6 +66,11 @@ anyone. A token that is revoked, expired, malformed or in a URL is a 401.
 7. **It is not a boundary against the host user.** Agents run as that user and can
    edit the file, as they can already read the signing key beside it.
 
+8. **The script has to load the daemon's `.env` itself** (DRY-144). The file is per
+   port and `config.ts` reads only the real environment, so in production the
+   script used the dev port's file: an issued token was refused and a revoked one
+   went on working. `daemon/test/access-token-script.test.ts` holds it.
+
 ## Verify
 
 `scripts/verify/read-token.mts` and `read-token-note.mts`; rigs in the README there.
